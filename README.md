@@ -27,6 +27,18 @@ Abre http://localhost:3000.
 
 Las claves nunca llegan al navegador ni se guardan en el repositorio.
 
+## Parte 1: proyectos y brief
+
+La portada permite crear y listar proyectos guardados en SQLite. En cada
+proyecto, completa la entrevista de contexto; la pregunta de investigación es
+obligatoria. Claude puede hacer hasta tres rondas de aclaraciones y, al terminar,
+presenta un brief editable para aprobar. El brief aprobado queda asociado al
+proyecto y se puede revisar o editar después.
+
+La entrevista necesita `ANTHROPIC_API_KEY` y `ANTHROPIC_MODEL` configurados en
+`.env.local`. Las llamadas a Claude se ejecutan exclusivamente en rutas del
+servidor.
+
 ## Persistencia
 
 SQLite se guarda en `/data/radar.db`. En EasyPanel monta un volumen persistente en `/data`.
