@@ -4,6 +4,8 @@ import {
   MatrixCellSchema,
   ProjectInsightsResponseSchema,
 } from "@/lib/schemas";
+import type { AppLocale } from "@/lib/language";
+import { translate, type MessageKey } from "@/i18n/messages";
 
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
 type ProjectInsights = NonNullable<
@@ -19,12 +21,14 @@ export type ResearchExportData = {
   manualReview: MatrixCell[];
 };
 
-const statusLabels: Record<MatrixCell["status"], string> = {
-  encontrado: "Encontrado",
-  parcial: "Parcial",
-  no_encontrado: "No encontrado",
-  evidencia_no_verificada: "Evidencia no verificada",
-};
+function statusLabels(locale: AppLocale): Record<MatrixCell["status"], string> {
+  return {
+    encontrado: translate(locale, "found"),
+    parcial: translate(locale, "partial"),
+    no_encontrado: translate(locale, "notFound"),
+    evidencia_no_verificada: translate(locale, "unverifiedEvidence"),
+  };
+}
 
 function safeMarkdownCell(value: string): string {
   return value.replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
@@ -44,7 +48,11 @@ export function matrixSourceUrl(cell: MatrixCell): string {
   );
 }
 
-function markdownCellLinks(cell: MatrixCell, includeAll: boolean): string {
+function markdownCellLinks(
+  cell: MatrixCell,
+  includeAll: boolean,
+  locale: AppLocale,
+): string {
   const pages = pagesForLinks(cell, includeAll);
   return pages.length > 0
     ? pages
@@ -52,7 +60,7 @@ function markdownCellLinks(cell: MatrixCell, includeAll: boolean): string {
           (page) => `[${page.url}](<${page.url}>)`,
         )
         .join("<br>")
-    : "Sin páginas revisadas";
+    : translate(locale, "noReviewedPages");
 }
 
 function csvField(value: string): string {
@@ -63,6 +71,7 @@ function csvField(value: string): string {
 function formatCitation(
   citation: { competitorId: string; dimension: string },
   data: ResearchExportData,
+  locale: AppLocale,
 ): { label: string; cell: MatrixCell | undefined } {
   const competitor = data.competitors.find(
     (item) => item.id === citation.competitorId,
@@ -73,39 +82,42 @@ function formatCitation(
       item.dimension === citation.dimension,
   );
   return {
-    label: `${competitor?.name ?? "Competidor"} — ${citation.dimension}${
-      cell ? ` (${statusLabels[cell.status]})` : ""
+    label: `${competitor?.name ?? translate(locale, "competitorFallback")} — ${citation.dimension}${
+      cell ? ` (${statusLabels(locale)[cell.status]})` : ""
     }`,
     cell,
   };
 }
 
 function insightMarkdown(
-  heading: string,
+  heading: MessageKey,
   items: Array<{
     text: string;
     citations: Array<{ competitorId: string; dimension: string }>;
     includesPartialEvidence: boolean;
   }>,
   data: ResearchExportData,
+  locale: AppLocale,
 ): string[] {
-  const lines = [`## ${heading}`, ""];
+  const lines = [`## ${translate(locale, heading)}`, ""];
   if (items.length === 0) {
-    lines.push("_Sin elementos respaldados por la matriz._", "");
+    lines.push(`_${translate(locale, "markdownNoSupportedItems")}_`, "");
     return lines;
   }
 
   for (const item of items) {
     lines.push(`- ${item.text}`);
     if (item.includesPartialEvidence) {
-      lines.push("  - **Nota:** Este punto se basa en una o más celdas Parcial.");
+      lines.push(
+        `  - **${translate(locale, "markdownNote")}:** ${translate(locale, "markdownPartialNote")}`,
+      );
     }
     lines.push(
-      `  - **Celdas citadas:** ${item.citations
+      `  - **${translate(locale, "markdownCitedCells")}:** ${item.citations
         .map((citation) => {
-          const formatted = formatCitation(citation, data);
+          const formatted = formatCitation(citation, data, locale);
           const links = formatted.cell
-            ? markdownCellLinks(formatted.cell, false)
+            ? markdownCellLinks(formatted.cell, false, locale)
             : "";
           return links
             ? `${formatted.label}: ${links}`
@@ -118,16 +130,20 @@ function insightMarkdown(
   return lines;
 }
 
-export function buildMarkdownExport(data: ResearchExportData): string {
+export function buildMarkdownExport(
+  data: ResearchExportData,
+  locale: AppLocale = "es",
+): string {
+  const statuses = statusLabels(locale);
   const lines = [
-    `# Radar de competencia: ${data.projectName}`,
+    `# ${translate(locale, "markdownTitle", { name: data.projectName })}`,
     "",
-    `**Pregunta de investigación:** ${data.brief.researchQuestion}`,
-    `**Insights generados:** ${new Date(data.insights.generatedAt).toISOString()}`,
+    `**${translate(locale, "markdownResearchQuestion")}:** ${data.brief.researchQuestion}`,
+    `**${translate(locale, "markdownInsightsGenerated")}:** ${new Date(data.insights.generatedAt).toISOString()}`,
     "",
-    "## Matriz",
+    `## ${translate(locale, "markdownMatrix")}`,
     "",
-    "| Competidor | Dimensión | Estado | Valor | Evidencia | Fuente(s) revisadas | Leído | Motivo |",
+    `| ${translate(locale, "markdownCompetitor")} | ${translate(locale, "markdownDimension")} | ${translate(locale, "markdownStatus")} | ${translate(locale, "markdownValue")} | ${translate(locale, "markdownEvidence")} | ${translate(locale, "markdownReviewedSources")} | ${translate(locale, "markdownReadAt")} | ${translate(locale, "markdownReason")} |`,
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
 
@@ -139,49 +155,52 @@ export function buildMarkdownExport(data: ResearchExportData): string {
       ? `“${safeMarkdownCell(cell.evidence)}”`
       : "";
     lines.push(
-      `| ${safeMarkdownCell(competitor?.name ?? "Competidor")} | ${safeMarkdownCell(cell.dimension)} | ${statusLabels[cell.status]} | ${safeMarkdownCell(cell.value)} | ${evidence} | ${markdownCellLinks(cell, true)} | ${new Date(cell.fetchedAt).toISOString()} | ${safeMarkdownCell(cell.validationReason ?? "")} |`,
+      `| ${safeMarkdownCell(competitor?.name ?? translate(locale, "competitorFallback"))} | ${safeMarkdownCell(cell.dimension)} | ${statuses[cell.status]} | ${safeMarkdownCell(cell.value)} | ${evidence} | ${markdownCellLinks(cell, true, locale)} | ${new Date(cell.fetchedAt).toISOString()} | ${safeMarkdownCell(cell.validationReason ?? "")} |`,
     );
   }
 
   lines.push(
     "",
-    "## Respuesta a la pregunta",
+    `## ${translate(locale, "markdownAnswer")}`,
     "",
-    `**Estado:** ${data.insights.answerability.status === "sufficient" ? "Evidencia suficiente" : "Evidencia insuficiente"}`,
+    `**${translate(locale, "markdownStatus")}:** ${data.insights.answerability.status === "sufficient" ? translate(locale, "markdownSufficient") : translate(locale, "markdownInsufficient")}`,
     "",
     data.insights.answerability.explanation,
   );
   if (data.insights.answerability.includesPartialEvidence) {
-    lines.push("", "**Nota:** La respuesta se basa en una o más celdas Parcial.");
+    lines.push(
+      "",
+      `**${translate(locale, "markdownNote")}:** ${translate(locale, "markdownPartialNote")}`,
+    );
   }
   lines.push(
     "",
-    `**Celdas citadas:** ${data.insights.answerability.citations
+    `**${translate(locale, "markdownCitedCells")}:** ${data.insights.answerability.citations
       .map((citation) => {
-        const formatted = formatCitation(citation, data);
+        const formatted = formatCitation(citation, data, locale);
         const links = formatted.cell
-          ? markdownCellLinks(formatted.cell, false)
+          ? markdownCellLinks(formatted.cell, false, locale)
           : "";
         return links ? `${formatted.label}: ${links}` : formatted.label;
       })
       .join("; ")}`,
     "",
-    ...insightMarkdown("Hallazgos", data.insights.findings, data),
-    ...insightMarkdown("Brechas", data.insights.gaps, data),
-    ...insightMarkdown("Oportunidades", data.insights.opportunities, data),
-    "## Validación manual",
+    ...insightMarkdown("findingsTitle", data.insights.findings, data, locale),
+    ...insightMarkdown("gapsTitle", data.insights.gaps, data, locale),
+    ...insightMarkdown("opportunitiesTitle", data.insights.opportunities, data, locale),
+    `## ${translate(locale, "markdownManualReview")}`,
     "",
   );
 
   if (data.manualReview.length === 0) {
-    lines.push("No hay celdas pendientes de validación manual.", "");
+    lines.push(`${translate(locale, "markdownNoManualReview")}`, "");
   } else {
     for (const cell of data.manualReview) {
       const competitor = data.competitors.find(
         (item) => item.id === cell.competitorId,
       );
       lines.push(
-        `- **${competitor?.name ?? "Competidor"} — ${cell.dimension}:** ${statusLabels[cell.status]}. ${safeMarkdownCell(cell.validationReason ?? "")} ${markdownCellLinks(cell, true)}`,
+        `- **${competitor?.name ?? translate(locale, "competitorFallback")} — ${cell.dimension}:** ${statuses[cell.status]}. ${safeMarkdownCell(cell.validationReason ?? "")} ${markdownCellLinks(cell, true, locale)}`,
       );
     }
     lines.push("");
@@ -190,15 +209,19 @@ export function buildMarkdownExport(data: ResearchExportData): string {
   return `${lines.join("\n")}\n`;
 }
 
-export function buildCsvExport(data: ResearchExportData): string {
+export function buildCsvExport(
+  data: ResearchExportData,
+  locale: AppLocale = "es",
+): string {
+  const statuses = statusLabels(locale);
   const rows: string[][] = [
     [
-      "Competidor",
-      "Dimensión",
-      "Estado",
-      "Valor",
-      "Evidencia",
-      "URL fuente",
+      translate(locale, "csvCompetitor"),
+      translate(locale, "csvDimension"),
+      translate(locale, "csvStatus"),
+      translate(locale, "csvValue"),
+      translate(locale, "csvEvidence"),
+      translate(locale, "csvSourceUrl"),
     ],
   ];
 
@@ -207,9 +230,9 @@ export function buildCsvExport(data: ResearchExportData): string {
       (item) => item.id === cell.competitorId,
     );
     rows.push([
-      competitor?.name ?? "Competidor",
+      competitor?.name ?? translate(locale, "competitorFallback"),
       cell.dimension,
-      statusLabels[cell.status],
+      statuses[cell.status],
       cell.value,
       cell.evidence ?? "",
       matrixSourceUrl(cell),
@@ -223,6 +246,7 @@ export function buildResearchExportFilename(
   projectName: string,
   extension: "md" | "csv" | "xlsx",
   date = new Date(),
+  locale: AppLocale = "es",
 ): string {
   let baseName = projectName
     .normalize("NFD")
@@ -233,7 +257,7 @@ export function buildResearchExportFilename(
     .replace(/^[.\s-]+|[.\s-]+$/g, "");
 
   if (!baseName || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(baseName)) {
-    baseName = "Proyecto";
+    baseName = translate(locale, "filenameProjectFallback");
   }
 
   const datePart = [

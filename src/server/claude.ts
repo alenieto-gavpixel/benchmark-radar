@@ -14,12 +14,19 @@ import {
 } from "@/lib/schemas";
 import { markdownBodyForEvidence } from "@/server/markdown";
 import { normalizePublicWebUrl, normalizeUrlForComparison } from "@/server/urls";
+import {
+  getResearchLanguage,
+  researchLanguagePromptName,
+} from "@/lib/language";
 
 const MAX_FOLLOW_UP_ROUNDS = 3;
 
 export class ClaudeConfigurationError extends Error {}
 
-function createSystemPrompt(roundsCompleted: number): string {
+function createSystemPrompt(
+  roundsCompleted: number,
+  researchLanguage: string,
+): string {
   const finalRoundInstruction =
     roundsCompleted >= MAX_FOLLOW_UP_ROUNDS
       ? "La entrevista ya llegó al máximo de rondas. No hagas más preguntas; entrega el brief con la información disponible y no inventes datos."
@@ -31,7 +38,7 @@ ${finalRoundInstruction}
 
 No repreguntes por preferencias opcionales ni por información que ya esté clara. Cuando repreguntes, pregunta solo lo estrictamente necesario, con máximo 3 preguntas concretas en esta ronda. No repitas preguntas contestadas.
 
-Si entregas un brief, responde en el idioma indicado por el usuario (español si no indicó otro). Conserva fielmente el producto, problema, segmento, mercado, propuesta de valor y precio. Si propuesta de valor o precio no fueron informados, usa una cadena vacía. La pregunta de investigación debe conservarse y nunca puede quedar vacía.
+Si entregas un brief, responde en ${researchLanguage}. Conserva fielmente el producto, problema, segmento, mercado, propuesta de valor y precio. Si propuesta de valor o precio no fueron informados, usa una cadena vacía. La pregunta de investigación debe conservarse y nunca puede quedar vacía.
 
 Las dimensiones deben incluir siempre ${REQUIRED_DIMENSIONS.map((item) => `"${item}"`).join(", ")}. Añade dimensiones variables pertinentes a la pregunta de investigación y a las respuestas. Si el usuario propuso dimensiones, consérvalas cuando sean relevantes; no agregues dimensiones genéricas innecesarias.
 
@@ -111,7 +118,10 @@ export async function evaluateIntake(
   const request = {
     max_tokens: 1800,
     model,
-    system: createSystemPrompt(session.followUpRounds),
+    system: createSystemPrompt(
+      session.followUpRounds,
+      researchLanguagePromptName(session.answers.language),
+    ),
     messages: [{ role: "user" as const, content: buildUserPrompt(session) }],
   };
 
@@ -179,9 +189,9 @@ export async function proposeResearchPages(
   const allowedDimensions = new Map(
     brief.dimensions.map((dimension) => [normalizeDimensionKey(dimension), dimension]),
   );
-  const preferredLanguage =
-    brief.qa.find((answer) => answer.question.toLowerCase() === "idioma")?.answer ||
-    "español";
+  const preferredLanguage = researchLanguagePromptName(
+    getResearchLanguage(brief),
+  );
   const promptBrief = {
     product: brief.product,
     problem: brief.problem,

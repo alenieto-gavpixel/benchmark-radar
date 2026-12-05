@@ -47,7 +47,7 @@ export const IntakeAnswersSchema = z.object({
   ownPricing: z.string().trim().max(1000).default(""),
   knownCompetitors: z.string().trim().max(5000).default(""),
   dimensions: z.string().trim().max(2500).default(""),
-  language: z.string().trim().max(100).default(""),
+  language: z.enum(["es", "en"]).default("es"),
   competitorType: z.string().trim().max(300).default(""),
 });
 
@@ -148,8 +148,14 @@ export const IntakeSessionSchema = z.object({
 });
 
 export const CreateProjectRequestSchema = z.object({
-  name: z.string().trim().min(1, "Escribe un nombre para el proyecto.").max(100),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Escribe un nombre para el proyecto.")
+    .max(100, "El nombre del proyecto no puede superar 100 caracteres."),
 });
+
+export const UpdateProjectRequestSchema = CreateProjectRequestSchema;
 
 export const ProjectListResponseSchema = z.object({
   projects: z.array(ProjectListItemSchema),

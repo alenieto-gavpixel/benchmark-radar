@@ -21,6 +21,10 @@ import {
   ClaudeConfigurationError,
   extractCompetitorCells,
 } from "@/server/claude";
+import {
+  getResearchLanguage,
+  researchLanguagePromptName,
+} from "@/lib/language";
 import { markdownBodyForEvidence } from "@/server/markdown";
 import { normalizeUrlForComparison } from "@/server/urls";
 
@@ -471,9 +475,7 @@ export async function POST(
     );
   }
 
-  const language =
-    brief.qa.find((answer) => answer.question.toLowerCase() === "idioma")?.answer ||
-    "español";
+  const language = researchLanguagePromptName(getResearchLanguage(brief));
   const cells: CellRecord[] = [];
   try {
     for (const competitor of extractionCompetitors) {

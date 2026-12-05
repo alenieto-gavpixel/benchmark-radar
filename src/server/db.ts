@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import {
   IntakeSessionSchema,
   ProjectListItemSchema,
   ProjectSchema,
+  normalizeDimensionKey,
   type Brief,
   type Competitor,
   type CompetitorInput,
@@ -18,6 +19,7 @@ import {
   type Project,
   type ProjectListItem,
 } from "@/lib/schemas";
+import { normalizeResearchLanguage } from "@/lib/language";
 
 type ClaudeInsights = z.infer<typeof ClaudeInsightsSchema>;
 
@@ -162,6 +164,151 @@ if (sourceUrlColumn?.notnull || evidenceColumn?.notnull) {
   database.exec("ALTER TABLE Cell ADD COLUMN validationReason TEXT");
 }
 
+const legacyIntakePayloadSchema = z.object({
+  answers: z.object({ language: z.unknown().optional() }).passthrough(),
+  pendingBrief: z
+    .object({
+      qa: z.array(z.object({ question: z.string(), answer: z.string() }).passthrough()),
+    })
+    .passthrough()
+    .nullable()
+    .optional(),
+}).passthrough();
+const legacyBriefQaSchema = z.array(
+  z.object({ question: z.string(), answer: z.string() }).passthrough(),
+);
+
+const migrateResearchLanguages = database.transaction(() => {
+  const intakeRows = database
+    .prepare("SELECT projectId, payload FROM IntakeSession")
+    .all() as Array<{ projectId: string; payload: string }>;
+  const updateIntake = database.prepare(
+    "UPDATE IntakeSession SET payload = ? WHERE projectId = ?",
+  );
+  for (const row of intakeRows) {
+    const parsed = legacyIntakePayloadSchema.parse(JSON.parse(row.payload));
+    const payload = {
+      ...parsed,
+      answers: {
+        ...parsed.answers,
+        language: normalizeResearchLanguage(parsed.answers.language),
+      },
+      ...(parsed.pendingBrief
+        ? {
+            pendingBrief: {
+              ...parsed.pendingBrief,
+              qa: parsed.pendingBrief.qa.map((answer) =>
+                answer.question.trim().toLowerCase() === "idioma"
+                  ? { ...answer, answer: normalizeResearchLanguage(answer.answer) }
+                  : answer,
+              ),
+            },
+          }
+        : {}),
+    };
+    const serialized = JSON.stringify(payload);
+    if (serialized !== row.payload) {
+      updateIntake.run(serialized, row.projectId);
+    }
+  }
+
+  const briefRows = database
+    .prepare(
+      `SELECT projectId, product, problem, ownValueProp, ownPricing,
+        researchQuestion, segment, market, dimensions, qa
+      FROM Brief`,
+    )
+    .all() as Array<{
+    projectId: string;
+    product: string;
+    problem: string;
+    ownValueProp: string | null;
+    ownPricing: string | null;
+    researchQuestion: string;
+    segment: string;
+    market: string;
+    dimensions: string;
+    qa: string;
+  }>;
+  const updateBrief = database.prepare("UPDATE Brief SET qa = ? WHERE projectId = ?");
+  const updateInsightHash = database.prepare(
+    "UPDATE Insights SET inputHash = ? WHERE projectId = ?",
+  );
+  for (const row of briefRows) {
+    const originalQa = legacyBriefQaSchema.parse(JSON.parse(row.qa));
+    const originalLanguage =
+      originalQa.find(
+        (answer) => answer.question.trim().toLowerCase() === "idioma",
+      )
+        ?.answer ?? "español";
+    const normalizedLanguage = normalizeResearchLanguage(originalLanguage);
+    const qa = originalQa.map((answer) =>
+      answer.question.trim().toLowerCase() === "idioma"
+        ? { ...answer, answer: normalizedLanguage }
+        : answer,
+    );
+    const serialized = JSON.stringify(qa);
+    if (serialized !== row.qa) {
+      updateBrief.run(serialized, row.projectId);
+    }
+
+    const dimensions = JSON.parse(row.dimensions) as string[];
+    const dimensionKeys = new Set(dimensions.map(normalizeDimensionKey));
+    const competitors = database
+      .prepare("SELECT id, name FROM Competitor WHERE projectId = ? ORDER BY rowid")
+      .all(row.projectId) as Array<{ id: string; name: string }>;
+    const cells = (
+      database
+        .prepare(
+          `SELECT Cell.competitorId, Cell.dimension, Cell.value, Cell.sourceUrl,
+            Cell.evidence, Cell.status, Cell.fetchedAt, Cell.validationReason
+          FROM Cell
+          INNER JOIN Competitor ON Competitor.id = Cell.competitorId
+          WHERE Competitor.projectId = ?
+          ORDER BY Competitor.rowid, Cell.rowid`,
+        )
+        .all(row.projectId) as Array<{
+        competitorId: string;
+        dimension: string;
+        value: string;
+        sourceUrl: string | null;
+        evidence: string | null;
+        status: string;
+        fetchedAt: string;
+        validationReason: string | null;
+      }>
+    ).filter((cell) => dimensionKeys.has(normalizeDimensionKey(cell.dimension)));
+    const buildHash = (language: string) =>
+      createHash("sha256")
+        .update(
+          JSON.stringify({
+            brief: {
+              product: row.product,
+              problem: row.problem,
+              ownValueProp: row.ownValueProp ?? "",
+              ownPricing: row.ownPricing ?? "",
+              researchQuestion: row.researchQuestion,
+              segment: row.segment,
+              market: row.market,
+              dimensions,
+              language,
+            },
+            competitors,
+            cells,
+          }),
+        )
+        .digest("hex");
+    const savedInsight = database
+      .prepare("SELECT inputHash FROM Insights WHERE projectId = ?")
+      .get(row.projectId) as { inputHash: string } | undefined;
+    const legacyHash = buildHash(originalLanguage);
+    if (savedInsight?.inputHash === legacyHash) {
+      updateInsightHash.run(buildHash(normalizedLanguage), row.projectId);
+    }
+  }
+});
+migrateResearchLanguages();
+
 type ProjectSummaryRow = {
   id: string;
   name: string;
@@ -264,6 +411,44 @@ export function createProject(project: Project): void {
   database
     .prepare("INSERT INTO Project (id, name, createdAt) VALUES (?, ?, ?)")
     .run(project.id, project.name, project.createdAt);
+}
+
+export function renameProject(projectId: string, name: string): void {
+  database.prepare("UPDATE Project SET name = ? WHERE id = ?").run(name, projectId);
+}
+
+export function deleteProject(projectId: string): boolean {
+  const remove = database.transaction(() => {
+    const project = database
+      .prepare("SELECT id FROM Project WHERE id = ?")
+      .get(projectId);
+    if (!project) {
+      return false;
+    }
+
+    database.prepare("DELETE FROM Insights WHERE projectId = ?").run(projectId);
+    database
+      .prepare(
+        `DELETE FROM Cell WHERE competitorId IN (
+          SELECT id FROM Competitor WHERE projectId = ?
+        )`,
+      )
+      .run(projectId);
+    database
+      .prepare(
+        `DELETE FROM Page WHERE competitorId IN (
+          SELECT id FROM Competitor WHERE projectId = ?
+        )`,
+      )
+      .run(projectId);
+    database.prepare("DELETE FROM Competitor WHERE projectId = ?").run(projectId);
+    database.prepare("DELETE FROM Brief WHERE projectId = ?").run(projectId);
+    database.prepare("DELETE FROM IntakeSession WHERE projectId = ?").run(projectId);
+    database.prepare("DELETE FROM Project WHERE id = ?").run(projectId);
+    return true;
+  });
+
+  return remove();
 }
 
 export function getCompetitors(projectId: string): Competitor[] {

@@ -1,7 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { useI18n } from "@/i18n/provider";
+import { translate, translateServerMessage } from "@/i18n/messages";
+import {
+  getResearchLanguage,
+  researchLanguageDisplayName,
+  type AppLocale,
+} from "@/lib/language";
 import {
   ApiErrorSchema,
   CompetitorsResponseSchema,
@@ -54,6 +61,7 @@ async function apiRequest<TSchema extends z.ZodType>(
   url: string,
   schema: TSchema,
   init?: RequestInit,
+  locale: AppLocale = "es",
 ): Promise<z.infer<TSchema>> {
   const response = await fetch(url, init);
   let payload: unknown;
@@ -61,19 +69,23 @@ async function apiRequest<TSchema extends z.ZodType>(
   try {
     payload = await response.json();
   } catch {
-    throw new Error("El servidor devolvió una respuesta inválida.");
+    throw new Error(translate(locale, "invalidServerResponse"));
   }
 
   if (!response.ok) {
     const parsedError = ApiErrorSchema.safeParse(payload);
     throw new Error(
       parsedError.success
-        ? parsedError.data.error
-        : "No se pudo completar la solicitud.",
+        ? translateServerMessage(locale, parsedError.data.error)
+        : translate(locale, "requestFailed"),
     );
   }
 
-  return schema.parse(payload);
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    throw new Error(translate(locale, "invalidServerResponse"));
+  }
+  return parsed.data;
 }
 
 function isSameDomain(candidate: URL, website: URL): boolean {
@@ -135,6 +147,7 @@ function CandidateCard({
   onRemove: (url: string) => void;
   onAddDimension: (url: string, dimension: string) => void;
 }) {
+  const { locale, t } = useI18n();
   const [dimensionByUrl, setDimensionByUrl] = useState<Record<string, string>>({});
   const [manualUrl, setManualUrl] = useState("");
   const [manualDimension, setManualDimension] = useState(brief.dimensions[0] ?? "");
@@ -152,7 +165,7 @@ function CandidateCard({
       website = new URL(entry.website);
       canonicalWebsite = new URL(entry.canonicalWebsite);
     } catch {
-      setFormError("Ingresa una URL completa y válida.");
+      setFormError(t("invalidFullUrl"));
       return;
     }
 
@@ -163,11 +176,11 @@ function CandidateCard({
       url.password.length > 0 ||
       (!isSameDomain(url, website) && !isSameDomain(url, canonicalWebsite))
     ) {
-      setFormError("La URL manual debe usar HTTP o HTTPS y pertenecer al mismo dominio.");
+      setFormError(t("manualUrlDomainError"));
       return;
     }
     if (entry.pages.some((page) => page.url === url.toString())) {
-      setFormError("Esa página ya está en la selección.");
+      setFormError(t("pageAlreadySelected"));
       return;
     }
 
@@ -186,12 +199,17 @@ function CandidateCard({
 
       {entry.error && (
         <p role="alert" className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          No se pudo proponer páginas: {entry.error}
+          {t("proposalError", {
+            error: translateServerMessage(locale, entry.error),
+          })}
         </p>
       )}
       {entry.mapUrlCount !== null && (
         <p className="mt-3 text-xs text-zinc-600">
-          Map: {entry.mapUrlCount} URLs recibidas; {entry.acceptedUrlCount} URLs del dominio aceptadas.
+          {t("mapStats", {
+            received: entry.mapUrlCount,
+            accepted: entry.acceptedUrlCount ?? "0",
+          })}
         </p>
       )}
 
@@ -212,7 +230,7 @@ function CandidateCard({
                   type="checkbox"
                   checked={page.selected}
                   disabled={disabled || missingDimensions}
-                  aria-label={`Seleccionar ${page.url}`}
+                  aria-label={t("pageSelectionAria", { url: page.url })}
                   onChange={() => onToggle(page.url)}
                   className="mt-1 size-4 accent-emerald-800"
                 />
@@ -227,12 +245,21 @@ function CandidateCard({
                   </a>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs text-zinc-700">
-                      {page.source}
+                      {page.source === "Claude"
+                        ? t("sourceClaude")
+                        : page.source === "Manual"
+                          ? t("sourceManual")
+                          : t("sourceSaved")}
                     </span>
                     {cachedPage && (
                       <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs text-blue-800">
-                        Guardada · {cachedPage.characterCount.toLocaleString()} caracteres ·{" "}
-                        {new Date(cachedPage.fetchedAt).toLocaleDateString()}
+                        {t("savedPageMeta", {
+                          count: cachedPage.characterCount.toLocaleString(),
+                          date: new Intl.DateTimeFormat(
+                            locale === "es" ? "es-CO" : "en-US",
+                            { timeZone: "America/Bogota" },
+                          ).format(new Date(cachedPage.fetchedAt)),
+                        })}
                       </span>
                     )}
                   </div>
@@ -248,7 +275,7 @@ function CandidateCard({
                     {missingDimensions && (
                       <>
                         <label className="sr-only" htmlFor={`dimension-${entry.competitorId}-${page.url}`}>
-                          Asignar dimensión
+                          {t("assignDimension")}
                         </label>
                         <select
                           id={`dimension-${entry.competitorId}-${page.url}`}
@@ -278,7 +305,7 @@ function CandidateCard({
                           }
                           className="text-xs font-semibold text-emerald-800 underline disabled:opacity-50"
                         >
-                          Asignar
+                          {t("assign")}
                         </button>
                       </>
                     )}
@@ -290,7 +317,7 @@ function CandidateCard({
                   onClick={() => onRemove(page.url)}
                   className="shrink-0 text-xs font-semibold text-red-700 underline disabled:opacity-50"
                 >
-                  Quitar
+                  {t("remove")}
                 </button>
               </div>
             </li>
@@ -300,7 +327,7 @@ function CandidateCard({
 
       <form onSubmit={addManualPage} className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
         <label className="text-xs font-medium text-zinc-700">
-          Agregar URL del mismo dominio
+          {t("addSameDomainUrl")}
           <input
             type="url"
             required
@@ -311,7 +338,7 @@ function CandidateCard({
           />
         </label>
         <label className="text-xs font-medium text-zinc-700">
-          Dimensión
+          {t("dimension")}
           <select
             value={manualDimension}
             onChange={(event) => setManualDimension(event.target.value)}
@@ -329,7 +356,7 @@ function CandidateCard({
           disabled={disabled}
           className="self-end rounded-lg border border-zinc-300 px-3 py-2 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
         >
-          Agregar
+          {t("add")}
         </button>
         {formError && (
           <p role="alert" className="text-xs text-red-700 sm:col-span-3">
@@ -350,11 +377,12 @@ function InsightReferences({
   matrixCells: MatrixCell[];
   competitors: CompetitorInput[];
 }) {
+  const { t } = useI18n();
   const statusLabels: Record<MatrixCell["status"], string> = {
-    encontrado: "Encontrado",
-    parcial: "Parcial",
-    no_encontrado: "No encontrado",
-    evidencia_no_verificada: "Evidencia no verificada",
+    encontrado: t("found"),
+    parcial: t("partial"),
+    no_encontrado: t("notFound"),
+    evidencia_no_verificada: t("unverifiedEvidence"),
   };
 
   return (
@@ -378,7 +406,7 @@ function InsightReferences({
         return (
           <li key={`${citation.competitorId}-${citation.dimension}`}>
             <span>
-              {competitor?.name ?? "Competidor"} — {citation.dimension}
+              {competitor?.name ?? t("competitorFallback")} — {citation.dimension}
               {cell ? ` · ${statusLabels[cell.status]}` : ""}
             </span>
             {urls.map((url) => (
@@ -389,7 +417,7 @@ function InsightReferences({
                 rel="noreferrer"
                 className="ml-2 break-all text-emerald-800 underline"
               >
-                Fuente
+                {t("sourceLink")}
               </a>
             ))}
           </li>
@@ -408,6 +436,11 @@ export default function ResearchPanel({
   projectName: string;
   brief: Brief;
 }) {
+  const { locale, t } = useI18n();
+  const localeRef = useRef(locale);
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
   const [competitors, setCompetitors] = useState<CompetitorInput[]>([]);
   const [cachedPages, setCachedPages] = useState<CachedPage[]>([]);
   const [review, setReview] = useState<ReviewCompetitor[]>([]);
@@ -431,6 +464,8 @@ export default function ResearchPanel({
     void apiRequest(
       `/api/projects/${projectId}/competitors`,
       CompetitorsResponseSchema,
+      undefined,
+      localeRef.current,
     )
       .then((response) => {
         if (active) {
@@ -441,7 +476,9 @@ export default function ResearchPanel({
       })
       .catch((cause: unknown) => {
         if (active) {
-          setError(errorText(cause, "No se pudieron cargar los competidores."));
+          setError(
+            errorText(cause, translate(localeRef.current, "loadCompetitorsError")),
+          );
         }
       })
       .finally(() => {
@@ -460,6 +497,8 @@ export default function ResearchPanel({
     void apiRequest(
       `/api/projects/${projectId}/research/extract`,
       MatrixResponseSchema,
+      undefined,
+      localeRef.current,
     )
       .then((response) => {
         if (active) {
@@ -469,7 +508,7 @@ export default function ResearchPanel({
       .catch((cause: unknown) => {
         if (active) {
           setMatrixError(
-            errorText(cause, "No se pudo cargar la matriz guardada."),
+            errorText(cause, translate(localeRef.current, "loadMatrixError")),
           );
         }
       });
@@ -484,6 +523,8 @@ export default function ResearchPanel({
     void apiRequest(
       `/api/projects/${projectId}/research/insights`,
       ProjectInsightsResponseSchema,
+      undefined,
+      localeRef.current,
     )
       .then((response) => {
         if (active) {
@@ -494,7 +535,7 @@ export default function ResearchPanel({
       .catch((cause: unknown) => {
         if (active) {
           setInsightsError(
-            errorText(cause, "No se pudieron cargar los insights guardados."),
+            errorText(cause, translate(localeRef.current, "loadInsightsError")),
           );
         }
       })
@@ -528,7 +569,7 @@ export default function ResearchPanel({
 
   async function saveCompetitorList(): Promise<z.infer<typeof CompetitorsResponseSchema>> {
     if (competitors.length > 4) {
-      throw new Error("Puedes cargar como máximo 4 competidores.");
+      throw new Error(t("maxFourCompetitors"));
     }
     const response = await apiRequest(
       `/api/projects/${projectId}/competitors`,
@@ -538,6 +579,7 @@ export default function ResearchPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ competitors }),
       },
+      locale,
     );
     applySavedCompetitors(response);
     await reloadProjectInsights();
@@ -549,12 +591,14 @@ export default function ResearchPanel({
       const response = await apiRequest(
         `/api/projects/${projectId}/research/insights`,
         ProjectInsightsResponseSchema,
+        undefined,
+        locale,
       );
       setInsightsState(response);
       setInsightsError("");
     } catch (cause) {
       setInsightsError(
-        errorText(cause, "No se pudieron cargar los insights guardados."),
+        errorText(cause, t("loadInsightsError")),
       );
     }
   }
@@ -567,7 +611,7 @@ export default function ResearchPanel({
     try {
       await saveCompetitorList();
     } catch (cause) {
-      setError(errorText(cause, "No se pudieron guardar los competidores."));
+      setError(errorText(cause, t("saveCompetitorsError")));
     } finally {
       setBusy(false);
     }
@@ -580,7 +624,7 @@ export default function ResearchPanel({
     setRetryPages([]);
     try {
       if (competitors.length < 3 || competitors.length > 4) {
-        throw new Error("Agrega entre 3 y 4 competidores antes de continuar.");
+        throw new Error(t("needThreeCompetitors"));
       }
 
       const saved = await saveCompetitorList();
@@ -588,6 +632,7 @@ export default function ResearchPanel({
         `/api/projects/${projectId}/research/map`,
         MapResearchResponseSchema,
         { method: "POST" },
+        locale,
       );
       const mappedById = new Map(
         response.competitors.map((item: MapCompetitorResult) => [item.competitorId, item]),
@@ -631,7 +676,7 @@ export default function ResearchPanel({
         }),
       );
     } catch (cause) {
-      setError(errorText(cause, "No se pudieron mapear los sitios."));
+      setError(errorText(cause, t("mapCompetitorsError")));
     } finally {
       setBusy(false);
     }
@@ -761,6 +806,7 @@ export default function ResearchPanel({
           normalizeDimensionKey(dimension) === normalizeDimensionKey(cell.dimension),
       ),
   );
+  const researchLanguage = getResearchLanguage(brief);
 
   async function scrapePages(
     pages: ScrapePageRequest[],
@@ -768,7 +814,7 @@ export default function ResearchPanel({
     mergeResults: boolean,
   ) {
     if (pages.length === 0) {
-      setError("Selecciona al menos una página.");
+      setError(t("selectAtLeastOnePage"));
       return;
     }
 
@@ -783,6 +829,7 @@ export default function ResearchPanel({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ pages, refresh }),
         },
+        locale,
       );
       setScrapeResults((current) => {
         if (!mergeResults) {
@@ -822,10 +869,12 @@ export default function ResearchPanel({
       const saved = await apiRequest(
         `/api/projects/${projectId}/competitors`,
         CompetitorsResponseSchema,
+        undefined,
+        locale,
       );
       setCachedPages(saved.cachedPages);
     } catch (cause) {
-      setError(errorText(cause, "No se pudieron leer las páginas."));
+      setError(errorText(cause, t("readPagesError")));
     } finally {
       setBusy(false);
     }
@@ -841,7 +890,7 @@ export default function ResearchPanel({
 
   async function generateInsights() {
     if (matrixCells.length === 0) {
-      setInsightsError("Extrae la matriz antes de generar los insights.");
+      setInsightsError(t("extractBeforeInsights"));
       return;
     }
 
@@ -856,11 +905,12 @@ export default function ResearchPanel({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ confirmed: true, expectedCalls: 1 }),
         },
+        locale,
       );
       setInsightsState(response);
     } catch (cause) {
       setInsightsError(
-        errorText(cause, "No se pudieron generar los insights."),
+        errorText(cause, t("generateInsightsError")),
       );
     } finally {
       setGeneratingInsights(false);
@@ -870,7 +920,7 @@ export default function ResearchPanel({
   function downloadResearchExport(format: "markdown" | "csv") {
     const insights = insightsState?.insights;
     if (!insights) {
-      setInsightsError("Genera insights actuales antes de exportar.");
+      setInsightsError(t("confirmInsightsBeforeExport"));
       return;
     }
 
@@ -886,8 +936,8 @@ export default function ResearchPanel({
     };
     const isCsv = format === "csv";
     const contents = isCsv
-      ? buildCsvExport(exportData)
-      : buildMarkdownExport(exportData);
+      ? buildCsvExport(exportData, locale)
+      : buildMarkdownExport(exportData, locale);
     const blob = new Blob([contents], {
       type: isCsv ? "text/csv;charset=utf-8" : "text/markdown;charset=utf-8",
     });
@@ -897,6 +947,8 @@ export default function ResearchPanel({
     anchor.download = buildResearchExportFilename(
       projectName,
       isCsv ? "csv" : "md",
+      new Date(),
+      locale,
     );
     document.body.appendChild(anchor);
     anchor.click();
@@ -906,7 +958,7 @@ export default function ResearchPanel({
 
   async function downloadExcelExport() {
     if (!insightsState?.insights) {
-      setInsightsError("Genera insights actuales antes de exportar.");
+      setInsightsError(t("confirmInsightsBeforeExport"));
       return;
     }
 
@@ -914,7 +966,7 @@ export default function ResearchPanel({
     setExportingExcel(true);
     try {
       const response = await fetch(
-        `/api/projects/${projectId}/research/export`,
+        `/api/projects/${projectId}/research/export?locale=${locale}`,
         { cache: "no-store" },
       );
       if (!response.ok) {
@@ -922,8 +974,8 @@ export default function ResearchPanel({
         const parsedError = ApiErrorSchema.safeParse(payload);
         throw new Error(
           parsedError.success
-            ? parsedError.data.error
-            : "No se pudo generar el archivo Excel.",
+            ? translateServerMessage(locale, parsedError.data.error)
+            : t("generateExcelError"),
         );
       }
 
@@ -931,14 +983,19 @@ export default function ResearchPanel({
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = objectUrl;
-      anchor.download = buildResearchExportFilename(projectName, "xlsx");
+      anchor.download = buildResearchExportFilename(
+        projectName,
+        "xlsx",
+        new Date(),
+        locale,
+      );
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     } catch (cause) {
       setInsightsError(
-        errorText(cause, "No se pudo generar el archivo Excel."),
+        errorText(cause, t("generateExcelError")),
       );
     } finally {
       setExportingExcel(false);
@@ -958,8 +1015,8 @@ export default function ResearchPanel({
     ) {
       setMatrixError(
         competitorId
-          ? "Guarda al menos una página leída para ese competidor antes de extraer."
-          : "Guarda al menos una página leída para cada competidor antes de extraer.",
+          ? t("needPageForCompetitor")
+          : t("needPageForEveryCompetitor"),
       );
       return;
     }
@@ -979,12 +1036,13 @@ export default function ResearchPanel({
             ...(competitorId ? { competitorId } : {}),
           }),
         },
+        locale,
       );
       setMatrixCells(response.cells);
       await reloadProjectInsights();
     } catch (cause) {
       setMatrixError(
-        errorText(cause, "No se pudo extraer la matriz."),
+        errorText(cause, t("extractMatrixError")),
       );
     } finally {
       setExtracting(false);
@@ -1012,17 +1070,30 @@ export default function ResearchPanel({
     <section className="mt-8 border-t border-zinc-200 pt-8">
       <div>
         <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
-          Competidores y páginas públicas
+          {t("competitorPagesTitle")}
         </p>
         <h3 className="mt-2 text-2xl font-semibold text-zinc-950">
-          Revisa las fuentes antes de leerlas
+          {t("reviewSourcesTitle")}
         </h3>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-600">
-          Guarda de 3 a 4 competidores. El map se limita a 150 URLs por dominio;
-          Claude propondrá hasta 5 páginas por competidor según las dimensiones del brief.
-          Puedes ajustar la selección antes del scrape.
+          {t("competitorPagesDescription")}
         </p>
       </div>
+      {researchLanguage !== locale && (
+        <p
+          role="status"
+          className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950"
+        >
+          {t("languageMismatch", {
+            interfaceLanguage:
+              locale === "es" ? t("interfaceSpanish") : t("interfaceEnglish"),
+            researchLanguage: researchLanguageDisplayName(
+              researchLanguage,
+              locale,
+            ),
+          })}
+        </p>
+      )}
 
       {error && (
         <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
@@ -1031,7 +1102,7 @@ export default function ResearchPanel({
       )}
 
       {loading ? (
-        <p className="mt-5 text-sm text-zinc-600">Cargando competidores...</p>
+        <p className="mt-5 text-sm text-zinc-600">{t("loadingCompetitors")}</p>
       ) : (
         <>
           <div className="mt-5 space-y-3">
@@ -1041,7 +1112,7 @@ export default function ResearchPanel({
                 className="grid gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4 sm:grid-cols-[1fr_2fr_auto]"
               >
                 <label className="text-xs font-medium text-zinc-700">
-                  Nombre
+                  {t("competitorName")}
                   <input
                     required
                     value={competitor.name}
@@ -1050,7 +1121,7 @@ export default function ResearchPanel({
                   />
                 </label>
                 <label className="text-xs font-medium text-zinc-700">
-                  URL del sitio
+                  {t("websiteUrl")}
                   <input
                     type="url"
                     required
@@ -1066,7 +1137,7 @@ export default function ResearchPanel({
                   onClick={() => removeCompetitor(index)}
                   className="self-end rounded-lg px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
                 >
-                  Eliminar
+                  {t("delete")}
                 </button>
               </div>
             ))}
@@ -1079,7 +1150,7 @@ export default function ResearchPanel({
               disabled={isBusy || competitors.length >= 4}
               className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
             >
-              Agregar competidor
+              {t("addCompetitor")}
             </button>
             <button
               type="button"
@@ -1087,7 +1158,7 @@ export default function ResearchPanel({
               disabled={isBusy}
               className="rounded-xl border border-emerald-800 px-4 py-2.5 text-sm font-semibold text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"
             >
-              Guardar competidores
+              {t("saveCompetitors")}
             </button>
             <button
               type="button"
@@ -1095,18 +1166,20 @@ export default function ResearchPanel({
               disabled={isBusy || competitors.length < 3 || competitors.length > 4}
               className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
             >
-              {isBusy ? "Procesando..." : "Mapear y proponer páginas"}
+              {isBusy
+                ? t("processing")
+                : t("mapAndPropose")}
             </button>
           </div>
 
           {competitors.length < 3 && (
             <p className="mt-3 text-xs text-zinc-500">
-              Agrega al menos 3 competidores para iniciar el mapeo.
+              {t("minimumCompetitors")}
             </p>
           )}
           {competitors.length > 4 && (
             <p className="mt-3 text-xs text-zinc-500">
-              Elimina competidores hasta dejar un máximo de 4.
+              {t("maximumCompetitors")}
             </p>
           )}
 
@@ -1114,13 +1187,21 @@ export default function ResearchPanel({
             <div className="mt-8 space-y-4">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
                 <p className="font-semibold text-emerald-950">
-                  Revisión: {selectedPages.length}{" "}
-                  {selectedPages.length === 1 ? "página seleccionada" : "páginas seleccionadas"} en total
+                  {t("reviewSelection", {
+                    count: selectedPages.length,
+                    pages:
+                      selectedPages.length === 1
+                        ? t("selectedPageSingular")
+                        : t("selectedPagePlural"),
+                  })}
                 </p>
                 <p className="mt-1 text-sm text-emerald-900">
-                  Las páginas guardadas se reutilizan sin llamar a Firecrawl, salvo que elijas refrescarlas.
+                  {t("cachedPagesWillReuse")}
                   {selectedCachedPages > 0 &&
-                    ` ${selectedCachedPages} de la selección ya están guardadas.`}
+                    ` ${t("cachedCount", { count: selectedCachedPages })}`}
+                </p>
+                <p className="mt-1 text-sm text-emerald-900">
+                  {t("pagesToReadBeforeConfirm", { count: selectedPages.length })}
                 </p>
               </div>
 
@@ -1150,10 +1231,10 @@ export default function ResearchPanel({
                   className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
                 >
                   {extracting
-                    ? "Extrayendo matriz..."
+                    ? t("extractingMatrix", { count: expectedCallCount })
                     : busy
-                      ? "Leyendo páginas..."
-                      : "Confirmar y leer páginas"}
+                      ? t("readingPages", { count: selectedPages.length })
+                      : t("confirmAndReadPages", { count: selectedPages.length })}
                 </button>
                 {selectedCachedPages > 0 && (
                   <button
@@ -1167,7 +1248,7 @@ export default function ResearchPanel({
                     }
                     className="rounded-xl border border-amber-700 px-4 py-2.5 text-sm font-semibold text-amber-900 hover:bg-amber-50 disabled:opacity-50"
                   >
-                    Refrescar selección ({selectedPages.length})
+                    {t("refreshSelection", { count: selectedPages.length })}
                   </button>
                 )}
                 {retryPages.length > 0 && (
@@ -1178,8 +1259,8 @@ export default function ResearchPanel({
                     className="rounded-xl border border-red-700 px-4 py-2.5 text-sm font-semibold text-red-900 hover:bg-red-50 disabled:opacity-50"
                   >
                     {isBusy
-                      ? "Reintentando páginas..."
-                      : `Reintentar páginas fallidas (${retryPages.length})`}
+                      ? t("retryingPages", { count: retryPages.length })
+                      : t("retryFailedPages", { count: retryPages.length })}
                   </button>
                 )}
               </div>
@@ -1188,7 +1269,7 @@ export default function ResearchPanel({
 
           {scrapeResults.length > 0 && (
             <div className="mt-8" aria-live="polite">
-              <h4 className="font-semibold text-zinc-950">Resultado por página</h4>
+              <h4 className="font-semibold text-zinc-950">{t("pageResult")}</h4>
               <ul className="mt-3 space-y-2">
                 {scrapeResults.map((result) => (
                   <li
@@ -1203,13 +1284,13 @@ export default function ResearchPanel({
                             : "rounded-full bg-red-100 px-2.5 py-1 text-xs font-bold text-red-900"
                         }
                       >
-                        {result.status}
+                        {result.status === "OK" ? t("scrapeOk") : t("scrapeError")}
                       </span>
                       {result.cached && (
-                        <span className="text-xs text-zinc-600">desde caché</span>
+                        <span className="text-xs text-zinc-600">{t("fromCache")}</span>
                       )}
                       <span className="text-sm text-zinc-700">
-                        {result.characterCount.toLocaleString()} caracteres
+                        {result.characterCount.toLocaleString()} {t("characters")}
                       </span>
                     </div>
                     <a
@@ -1222,11 +1303,13 @@ export default function ResearchPanel({
                     </a>
                     {result.shortContent && (
                       <p role="alert" className="mt-2 text-sm font-medium text-amber-800">
-                        Alerta: la página tiene menos de 500 caracteres.
+                        {t("shortPageAlert")}
                       </p>
                     )}
                     {result.error && (
-                      <p className="mt-2 text-sm text-red-800">{result.error}</p>
+                      <p className="mt-2 text-sm text-red-800">
+                        {translateServerMessage(locale, result.error)}
+                      </p>
                     )}
                   </li>
                 ))}
@@ -1236,28 +1319,25 @@ export default function ResearchPanel({
 
           <section className="mt-10 border-t border-zinc-200 pt-8">
             <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
-              Extracción y matriz
+              {t("extractionAndMatrix")}
             </p>
             <h4 className="mt-2 text-xl font-semibold text-zinc-950">
-              Evidencia por competidor y dimensión
+              {t("evidenceByCompetitor")}
             </h4>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-600">
-              Se hará una llamada inicial por competidor, usando únicamente sus
-              páginas guardadas y las dimensiones del brief. Si Claude alcanza
-              max_tokens, la extracción se divide en grupos; si faltan dimensiones,
-              se reintentan una sola vez. La matriz guardada se carga sin volver a
-              llamar a Claude.
+              {t("extractionDescription")}
             </p>
             <p className="mt-3 text-sm font-medium text-zinc-800">
-              Cuando todos tengan páginas guardadas, se harán {expectedCallCount}{" "}
-              {expectedCallCount === 1 ? "llamada inicial" : "llamadas iniciales"} a
-              Claude. La división por límite de salida o los reintentos por
-              dimensiones faltantes pueden añadir llamadas.
+              {expectedCallCount > 0 &&
+                t("initialCalls", { count: expectedCallCount })}
             </p>
             {!extractionReady && competitorsMissingPages.length > 0 && (
               <p className="mt-2 text-sm text-amber-800">
-                Guarda al menos una página leída para cada competidor. Falta:{" "}
-                {competitorsMissingPages.map((item) => item.name || "Sin nombre").join(", ")}.
+                {t("savePagesForEach", {
+                  names: competitorsMissingPages
+                    .map((item) => item.name || t("unnamed"))
+                    .join(", "),
+                })}
               </p>
             )}
             {matrixError && (
@@ -1273,22 +1353,20 @@ export default function ResearchPanel({
                 className="mt-4 rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
               >
                 {extracting
-                  ? "Extrayendo..."
+                  ? t("extracting", { count: expectedCallCount })
                   : matrixCells.length > 0
-                    ? `Re-extraer matriz (${expectedCallCount} iniciales; posibles llamadas adicionales)`
-                    : `Confirmar extracción (${expectedCallCount} iniciales; posibles llamadas adicionales)`}
+                    ? t("reextractMatrix", { count: expectedCallCount })
+                    : t("confirmExtraction", { count: expectedCallCount })}
               </button>
             )}
 
             {expectedCallCount > 0 && (
               <div className="mt-5 rounded-xl border border-zinc-200 p-4">
                 <h5 className="font-semibold text-zinc-900">
-                  Extraer o re-extraer un competidor
+                  {t("extractCompetitorTitle")}
                 </h5>
                 <p className="mt-1 text-sm text-zinc-600">
-                  Cada acción hace 1 llamada inicial a Claude. Si se alcanza el
-                  límite de salida o faltan dimensiones, puede hacer llamadas
-                  adicionales. Solo se reemplazan las celdas de ese competidor.
+                  {t("extractionCompetitorDescription")}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {competitors.map((competitor) => {
@@ -1313,8 +1391,13 @@ export default function ResearchPanel({
                         className="rounded-xl border border-emerald-800 px-3 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"
                       >
                         {extracting
-                          ? "Extrayendo..."
-                          : `${hasCells ? "Re-extraer" : "Extraer"} solo ${competitor.name || "competidor"} (1 inicial; posibles adicionales)`}
+                          ? t("extracting", { count: 1 })
+                          : `${hasCells ? t("reextractOnly") : t("extractOnly")} ${t(
+                              "onlyCompetitor",
+                              {
+                                name: competitor.name || t("competitorFallback"),
+                              },
+                            )}`}
                       </button>
                     );
                   })}
@@ -1325,17 +1408,19 @@ export default function ResearchPanel({
             {matrixCells.length > 0 && (
               <>
                 <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
-                  Encontrado: {matrixStatusCounts.encontrado} · Parcial:{" "}
-                  {matrixStatusCounts.parcial} · No encontrado:{" "}
-                  {matrixStatusCounts.no_encontrado} · Evidencia no verificada:{" "}
-                  {matrixStatusCounts.evidencia_no_verificada}
+                  {t("matrixStatusSummary", {
+                    found: matrixStatusCounts.encontrado,
+                    partial: matrixStatusCounts.parcial,
+                    notFound: matrixStatusCounts.no_encontrado,
+                    unverified: matrixStatusCounts.evidencia_no_verificada,
+                  })}
                 </div>
                 <div className="mt-4 overflow-x-auto rounded-xl border border-zinc-200">
                   <table className="min-w-full border-collapse text-left text-sm">
                     <thead className="bg-zinc-100 text-zinc-800">
                       <tr>
                         <th className="sticky left-0 min-w-40 border-b border-zinc-200 bg-zinc-100 p-3">
-                          Competidor
+                          {t("competitorName")}
                         </th>
                         {brief.dimensions.map((dimension) => (
                           <th
@@ -1366,7 +1451,7 @@ export default function ResearchPanel({
                                   key={`${competitor.id}-${dimension}`}
                                   className="border-b border-zinc-200 p-3 align-top text-zinc-500"
                                 >
-                                  Sin resultado
+                                  {t("noResult")}
                                 </td>
                               );
                             }
@@ -1378,10 +1463,10 @@ export default function ResearchPanel({
                                     (page) => page.url === cell.sourceUrl,
                                   );
                             const statusLabel = {
-                              encontrado: "Encontrado",
-                              parcial: "Parcial",
-                              no_encontrado: "No encontrado",
-                              evidencia_no_verificada: "Evidencia no verificada",
+                              encontrado: t("found"),
+                              parcial: t("partial"),
+                              no_encontrado: t("notFound"),
+                              evidencia_no_verificada: t("unverifiedEvidence"),
                             }[cell.status];
 
                             return (
@@ -1400,14 +1485,14 @@ export default function ResearchPanel({
                                 {cell.evidence && (
                                   <blockquote className="mt-2 border-l-2 border-zinc-300 pl-2 text-zinc-600">
                                     {cell.status === "evidencia_no_verificada"
-                                      ? "Cita propuesta, no verificada: "
+                                      ? t("unverifiedQuote")
                                       : ""}
                                     “{cell.evidence}”
                                   </blockquote>
                                 )}
                                 {cell.validationReason && (
                                   <p className="mt-2 text-xs text-red-800">
-                                    Motivo: {cell.validationReason}
+                                    {t("reason", { reason: cell.validationReason })}
                                   </p>
                                 )}
                                 <div className="mt-2 space-y-1">
@@ -1422,8 +1507,12 @@ export default function ResearchPanel({
                                         {page.url}
                                       </a>
                                       <span className="ml-1 text-xs text-zinc-500">
-                                        Leída{" "}
-                                        {new Date(page.fetchedAt).toLocaleDateString()}
+                                        {t("readOn", {
+                                          date: new Intl.DateTimeFormat(
+                                            locale === "es" ? "es-CO" : "en-US",
+                                            { timeZone: "America/Bogota" },
+                                          ).format(new Date(page.fetchedAt)),
+                                        })}
                                       </span>
                                     </p>
                                   ))}
@@ -1439,7 +1528,7 @@ export default function ResearchPanel({
                 {unassociatedMatrixCells.length > 0 && (
                   <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
                     <h5 className="font-semibold text-amber-950">
-                      Respuestas con dimensión no reconocida
+                      {t("unrecognizedDimension")}
                     </h5>
                     <ul className="mt-2 space-y-3">
                       {unassociatedMatrixCells.map((cell) => (
@@ -1450,12 +1539,12 @@ export default function ResearchPanel({
                           <p>
                             {competitors.find(
                               (item) => item.id === cell.competitorId,
-                            )?.name ?? "Competidor"} · {cell.dimension}
+                            )?.name ?? t("competitorFallback")} · {cell.dimension}
                           </p>
                           <p className="mt-1">{cell.value}</p>
                           {cell.validationReason && (
                             <p className="mt-1 text-xs">
-                              Motivo: {cell.validationReason}
+                              {t("reason", { reason: cell.validationReason })}
                             </p>
                           )}
                           {cell.reviewedPages.map((page) => (
@@ -1480,15 +1569,13 @@ export default function ResearchPanel({
 
           <section className="mt-10 border-t border-zinc-200 pt-8">
             <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
-              Insights y exportación
+              {t("insightsAndExport")}
             </p>
             <h4 className="mt-2 text-xl font-semibold text-zinc-950">
-              Respuesta basada en la matriz
+              {t("answerFromMatrix")}
             </h4>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-600">
-              Claude analizará la pregunta de investigación y las celdas guardadas.
-              Antes de generar, confirma 1 llamada. Al recargar se reutiliza el
-              resultado; si cambia el brief o la matriz, quedará desactualizado.
+              {t("insightsDescription")}
             </p>
             {insightsError && (
               <p
@@ -1500,8 +1587,7 @@ export default function ResearchPanel({
             )}
             {insightsState?.stale && (
               <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                La matriz o el brief cambió desde que se generaron los insights.
-                Genera un resultado actualizado para volver a exportar.
+                {t("staleInsights")}
               </p>
             )}
             <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -1516,12 +1602,12 @@ export default function ResearchPanel({
                 className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
               >
                 {insightsLoading
-                  ? "Cargando insights..."
+                  ? t("loadingInsights")
                   : generatingInsights
-                    ? "Generando..."
+                    ? t("generating")
                     : currentInsights
-                      ? "Re-generar insights (1 llamada a Claude)"
-                      : "Confirmar generación (1 llamada a Claude)"}
+                      ? t("regenerateInsights")
+                      : t("confirmGenerateInsights")}
               </button>
               {currentInsights && !loading && matrixCells.length > 0 && (
                 <>
@@ -1531,7 +1617,7 @@ export default function ResearchPanel({
                     disabled={generatingInsights}
                     className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
                   >
-                    Exportar Markdown
+                    {t("exportMarkdown")}
                   </button>
                   <button
                     type="button"
@@ -1539,7 +1625,7 @@ export default function ResearchPanel({
                     disabled={generatingInsights}
                     className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
                   >
-                    Exportar CSV (UTF-8)
+                    {t("exportCsvUtf8")}
                   </button>
                   <button
                     type="button"
@@ -1547,15 +1633,14 @@ export default function ResearchPanel({
                     disabled={generatingInsights || exportingExcel}
                     className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
                   >
-                    {exportingExcel ? "Generando Excel..." : "Exportar Excel"}
+                    {exportingExcel ? t("generatingExcel") : t("exportExcel")}
                   </button>
                 </>
               )}
             </div>
             {!insightsLoading && !insightsMatrixReady && (
               <p className="mt-2 text-sm text-amber-800">
-                Guarda una celda para cada dimensión del brief y competidor antes
-                de generar insights.
+                {t("needAllMatrixCells")}
               </p>
             )}
 
@@ -1564,15 +1649,15 @@ export default function ResearchPanel({
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
                   <h5 className="font-semibold text-emerald-950">
                     {currentInsights.answerability.status === "sufficient"
-                      ? "Evidencia suficiente para responder"
-                      : "Evidencia insuficiente para responder"}
+                      ? t("sufficientEvidence")
+                      : t("insufficientEvidence")}
                   </h5>
                   <p className="mt-2 text-sm leading-6 text-emerald-950">
                     {currentInsights.answerability.explanation}
                   </p>
                   {currentInsights.answerability.includesPartialEvidence && (
                     <p className="mt-2 text-sm font-medium text-amber-900">
-                      La respuesta se basa en una o más celdas con estado Parcial.
+                      {t("basedOnPartialCells")}
                     </p>
                   )}
                   <InsightReferences
@@ -1584,16 +1669,16 @@ export default function ResearchPanel({
 
                 {(
                   [
-                    ["Hallazgos", currentInsights.findings],
-                    ["Brechas", currentInsights.gaps],
-                    ["Oportunidades", currentInsights.opportunities],
+                    ["findingsTitle", currentInsights.findings],
+                    ["gapsTitle", currentInsights.gaps],
+                    ["opportunitiesTitle", currentInsights.opportunities],
                   ] as const
                 ).map(([heading, items]) => (
                   <div key={heading}>
-                    <h5 className="font-semibold text-zinc-950">{heading}</h5>
+                    <h5 className="font-semibold text-zinc-950">{t(heading)}</h5>
                     {items.length === 0 ? (
                       <p className="mt-2 text-sm text-zinc-600">
-                        No hay elementos respaldados por la matriz.
+                        {t("noSupportedItems")}
                       </p>
                     ) : (
                       <ul className="mt-2 space-y-3">
@@ -1607,8 +1692,7 @@ export default function ResearchPanel({
                             </p>
                             {item.includesPartialEvidence && (
                               <p className="mt-2 text-sm font-medium text-amber-900">
-                                Este punto se basa en una o más celdas con estado
-                                Parcial.
+                                {t("thisUsesPartial")}
                               </p>
                             )}
                             <InsightReferences
@@ -1623,8 +1707,16 @@ export default function ResearchPanel({
                   </div>
                 ))}
                 <p className="text-xs text-zinc-500">
-                  Generado el{" "}
-                  {new Date(currentInsights.generatedAt).toLocaleString()}
+                  {t("generatedOn", {
+                    date: new Intl.DateTimeFormat(
+                      locale === "es" ? "es-CO" : "en-US",
+                      {
+                        timeZone: "America/Bogota",
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      },
+                    ).format(new Date(currentInsights.generatedAt)),
+                  })}
                 </p>
               </div>
             )}
@@ -1632,7 +1724,9 @@ export default function ResearchPanel({
             {insightsState && insightsState.manualReview.length > 0 && (
               <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <h5 className="font-semibold text-amber-950">
-                  Validación manual ({insightsState.manualReview.length})
+                  {t("manualValidation", {
+                    count: insightsState.manualReview.length,
+                  })}
                 </h5>
                 <ul className="mt-3 space-y-3">
                   {insightsState.manualReview.map((cell) => {
@@ -1645,8 +1739,15 @@ export default function ResearchPanel({
                         className="text-sm text-amber-950"
                       >
                         <p>
-                          <strong>{competitor?.name ?? "Competidor"}</strong> ·{" "}
-                          {cell.dimension} · {cell.status.replaceAll("_", " ")}
+                          <strong>{competitor?.name ?? t("competitorFallback")}</strong> ·{" "}
+                          {cell.dimension} ·{" "}
+                          {cell.status === "encontrado"
+                            ? t("found")
+                            : cell.status === "parcial"
+                              ? t("partial")
+                              : cell.status === "no_encontrado"
+                                ? t("notFound")
+                                : t("unverifiedEvidence")}
                         </p>
                         {cell.validationReason && (
                           <p className="mt-1 text-xs">{cell.validationReason}</p>

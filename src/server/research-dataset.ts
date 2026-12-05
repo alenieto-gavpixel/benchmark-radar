@@ -8,6 +8,10 @@ import {
   getIntakeSession,
   type CellRecord,
 } from "@/server/db";
+import {
+  getResearchLanguage,
+  researchLanguagePromptName,
+} from "@/lib/language";
 
 export function buildResearchDataset(projectId: string) {
   const session = getIntakeSession(projectId);
@@ -37,9 +41,8 @@ export function buildResearchDataset(projectId: string) {
   const researchCells = cells.filter((cell) =>
     briefDimensions.has(normalizeDimensionKey(cell.dimension)),
   );
-  const language =
-    brief.qa.find((answer) => answer.question.toLowerCase() === "idioma")?.answer ||
-    "español";
+  const researchLanguage = getResearchLanguage(brief);
+  const language = researchLanguagePromptName(researchLanguage);
   const inputHash = createHash("sha256")
     .update(
       JSON.stringify({
@@ -52,7 +55,7 @@ export function buildResearchDataset(projectId: string) {
           segment: brief.segment,
           market: brief.market,
           dimensions: brief.dimensions,
-          language,
+          language: researchLanguage,
         },
         competitors: competitors.map(({ id, name }) => ({ id, name })),
         cells: researchCells,

@@ -2,6 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { z } from "zod";
+import { useI18n } from "@/i18n/provider";
+import { translate, translateServerMessage } from "@/i18n/messages";
+import {
+  normalizeResearchLanguage,
+  researchLanguageDisplayName,
+  type AppLocale,
+} from "@/lib/language";
 import ResearchPanel from "./research-panel";
 import {
   ApiErrorSchema,
@@ -14,6 +21,7 @@ import {
   ProjectDetailResponseSchema,
   ProjectListResponseSchema,
   ProjectListItemSchema,
+  UpdateProjectRequestSchema,
   type Brief,
   type IntakeAnswers,
   type IntakeSession,
@@ -25,6 +33,7 @@ async function apiRequest<TSchema extends z.ZodType>(
   url: string,
   schema: TSchema,
   init?: RequestInit,
+  locale: AppLocale = "es",
 ): Promise<z.infer<TSchema>> {
   const response = await fetch(url, init);
   let payload: unknown;
@@ -32,27 +41,36 @@ async function apiRequest<TSchema extends z.ZodType>(
   try {
     payload = await response.json();
   } catch {
-    throw new Error("El servidor devolvió una respuesta inválida.");
+    throw new Error(translate(locale, "invalidServerResponse"));
   }
 
   if (!response.ok) {
     const parsedError = ApiErrorSchema.safeParse(payload);
     throw new Error(
       parsedError.success
-        ? parsedError.data.error
-        : "No se pudo completar la solicitud.",
+        ? translateServerMessage(locale, parsedError.data.error)
+        : translate(locale, "requestFailed"),
     );
   }
 
-  return schema.parse(payload);
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    throw new Error(translate(locale, "invalidServerResponse"));
+  }
+  return parsed.data;
 }
 
-async function fetchProjects(): Promise<ProjectListItem[]> {
-  const response = await apiRequest("/api/projects", ProjectListResponseSchema);
+async function fetchProjects(locale: AppLocale): Promise<ProjectListItem[]> {
+  const response = await apiRequest(
+    "/api/projects",
+    ProjectListResponseSchema,
+    undefined,
+    locale,
+  );
   return response.projects;
 }
 
-function emptyAnswers(): IntakeAnswers {
+function emptyAnswers(locale: AppLocale): IntakeAnswers {
   return {
     product: "",
     problem: "",
@@ -63,9 +81,18 @@ function emptyAnswers(): IntakeAnswers {
     ownPricing: "",
     knownCompetitors: "",
     dimensions: "",
-    language: "",
+    language: locale,
     competitorType: "",
   };
+}
+
+function formatColombiaDate(value: string): string {
+  return new Intl.DateTimeFormat("es-CO", {
+    timeZone: "America/Bogota",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date(value));
 }
 
 function ErrorNotice({ message }: { message: string }) {
@@ -133,15 +160,19 @@ function FormField({
 
 function IntakeForm({
   initialAnswers,
+  fresh,
   busy,
   onSubmit,
 }: {
   initialAnswers: IntakeAnswers;
+  fresh: boolean;
   busy: boolean;
   onSubmit: (answers: IntakeAnswers) => Promise<void>;
 }) {
+  const { locale, t } = useI18n();
   const [answers, setAnswers] = useState(initialAnswers);
   const [formError, setFormError] = useState("");
+  const [languageTouched, setLanguageTouched] = useState(false);
 
   function updateAnswer(field: keyof IntakeAnswers, value: string) {
     setAnswers((current) => ({ ...current, [field]: value }));
@@ -149,9 +180,17 @@ function IntakeForm({
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = IntakeAnswersSchema.safeParse(answers);
+    const parsed = IntakeAnswersSchema.safeParse({
+      ...answers,
+      language: fresh && !languageTouched ? locale : answers.language,
+    });
     if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message ?? "Revisa las respuestas obligatorias.");
+      setFormError(
+        translateServerMessage(
+          locale,
+          parsed.error.issues[0]?.message ?? t("completeAllRequired"),
+        ),
+      );
       return;
     }
 
@@ -163,14 +202,13 @@ function IntakeForm({
     <form onSubmit={submit} className="space-y-6">
       <div>
         <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
-          Entrevista de contexto
+          {t("contextInterview")}
         </p>
         <h2 className="mt-2 text-2xl font-semibold text-zinc-950">
-          Cuéntanos qué quieres investigar
+          {t("interviewTitle")}
         </h2>
         <p className="mt-2 text-sm leading-6 text-zinc-600">
-          La pregunta de investigación guía el brief y es obligatoria. Claude
-          solo hará repreguntas si detecta algo crítico o ambiguo.
+          {t("interviewDescription")}
         </p>
       </div>
 
@@ -178,14 +216,14 @@ function IntakeForm({
       <div className="grid gap-5 md:grid-cols-2">
         <FormField
           id="product"
-          label="¿Qué producto es?"
+          label={t("productQuestion")}
           value={answers.product}
           required
           onChange={(value) => updateAnswer("product", value)}
         />
         <FormField
           id="problem"
-          label="¿Qué problema resuelve?"
+          label={t("problemQuestion")}
           value={answers.problem}
           required
           rows={3}
@@ -193,7 +231,7 @@ function IntakeForm({
         />
         <FormField
           id="segment"
-          label="¿Para quién es? Incluye segmento y tamaño de cliente."
+          label={t("segmentQuestion")}
           value={answers.segment}
           required
           rows={3}
@@ -201,75 +239,83 @@ function IntakeForm({
         />
         <FormField
           id="market"
-          label="¿En qué país o mercado opera?"
+          label={t("marketQuestion")}
           value={answers.market}
           required
           onChange={(value) => updateAnswer("market", value)}
         />
         <FormField
           id="research-question"
-          label="¿Qué decisión quieres tomar con este benchmark?"
+          label={t("researchQuestion")}
           value={answers.researchQuestion}
           required
           rows={3}
-          placeholder="Formula la pregunta de investigación que el benchmark debe responder."
+          placeholder={t("researchQuestionPlaceholder")}
           onChange={(value) => updateAnswer("researchQuestion", value)}
         />
         <FormField
           id="own-value-prop"
-          label="¿Cuál es tu propuesta de valor actual?"
+          label={t("ownValuePropQuestion")}
           value={answers.ownValueProp}
           rows={3}
-          placeholder="Opcional"
+          placeholder={t("optional")}
           onChange={(value) => updateAnswer("ownValueProp", value)}
         />
         <FormField
           id="own-pricing"
-          label="¿Cuál es tu precio, si aplica?"
+          label={t("ownPricingQuestion")}
           value={answers.ownPricing}
-          placeholder="Opcional"
+          placeholder={t("optional")}
           onChange={(value) => updateAnswer("ownPricing", value)}
         />
         <FormField
           id="known-competitors"
-          label="¿Qué competidores conoces? Nombre y sitio web."
+          label={t("knownCompetitorsQuestion")}
           value={answers.knownCompetitors}
           rows={3}
-          placeholder={"Opcional. Una línea por competidor: nombre — https://sitio.com"}
+          placeholder={t("knownCompetitorsPlaceholder")}
           onChange={(value) => updateAnswer("knownCompetitors", value)}
         />
         <FormField
           id="dimensions"
-          label="¿Qué aspectos quieres comparar?"
+          label={t("dimensionsQuestion")}
           value={answers.dimensions}
           rows={3}
-          placeholder="Opcional. Si no lo sabes, Claude propondrá dimensiones."
+          placeholder={t("dimensionsPlaceholder")}
           onChange={(value) => updateAnswer("dimensions", value)}
         />
-        <FormField
-          id="language"
-          label="Idioma de la investigación"
-          value={answers.language}
-          placeholder="Opcional; por defecto, español"
-          onChange={(value) => updateAnswer("language", value)}
-        />
+        <label htmlFor="language" className="block text-sm font-medium text-zinc-800">
+          {t("researchLanguage")}
+          <select
+            id="language"
+            value={fresh && !languageTouched ? locale : answers.language}
+            onChange={(event) => {
+              setLanguageTouched(true);
+              updateAnswer("language", event.target.value);
+            }}
+            className="mt-2 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-100"
+          >
+            <option value="es">{t("researchLanguageSpanish")}</option>
+            <option value="en">{t("researchLanguageEnglish")}</option>
+          </select>
+        </label>
         <FormField
           id="competitor-type"
-          label="Tipo de competidor"
+          label={t("competitorType")}
           value={answers.competitorType}
-          placeholder="Opcional: directo, alternativo o sustituto"
+          placeholder={t("competitorTypePlaceholder")}
           onChange={(value) => updateAnswer("competitorType", value)}
         />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 pt-5">
-        <p className="text-xs text-zinc-500">* Campos obligatorios</p>
+        <p className="text-xs text-zinc-500">{t("requiredFields")}</p>
         <button
           type="submit"
           disabled={busy}
           className="rounded-xl bg-emerald-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
         >
-          {busy ? "Analizando contexto..." : "Continuar entrevista"}
+          {busy ? t("analyzingContext") : t("continueInterview")}
         </button>
       </div>
     </form>
@@ -285,6 +331,7 @@ function FollowUpForm({
   busy: boolean;
   onSubmit: (answers: Array<{ questionId: string; answer: string }>) => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [answers, setAnswers] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       intake.pendingQuestions.map((question) => [
@@ -303,7 +350,7 @@ function FollowUpForm({
     }));
 
     if (responses.some((response) => !response.answer.trim())) {
-      setFormError("Responde todas las repreguntas para continuar.");
+      setFormError(t("answerAllFollowUps"));
       return;
     }
 
@@ -315,13 +362,13 @@ function FollowUpForm({
     <form onSubmit={submit} className="space-y-6">
       <div>
         <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
-          Repregunta {intake.followUpRounds} de 3
+          {t("followUpRound", { round: intake.followUpRounds })}
         </p>
         <h2 className="mt-2 text-2xl font-semibold text-zinc-950">
-          Aclaremos un punto antes del brief
+          {t("clarifyBeforeBrief")}
         </h2>
         <p className="mt-2 text-sm leading-6 text-zinc-600">
-          Se conserva tu contexto anterior. No se harán más de tres rondas.
+          {t("keepPreviousContext")}
         </p>
       </div>
       <ErrorNotice message={formError} />
@@ -360,7 +407,7 @@ function FollowUpForm({
           disabled={busy}
           className="rounded-xl bg-emerald-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
         >
-          {busy ? "Revisando respuestas..." : "Enviar respuestas"}
+          {busy ? t("reviewingAnswers") : t("sendAnswers")}
         </button>
       </div>
     </form>
@@ -378,6 +425,7 @@ function BriefEditor({
   busy: boolean;
   onSave: (brief: Brief) => Promise<void>;
 }) {
+  const { locale, t } = useI18n();
   const [editing, setEditing] = useState(forceEdit);
   const [draft, setDraft] = useState(brief);
   const [dimensionsText, setDimensionsText] = useState(brief.dimensions.join("\n"));
@@ -398,7 +446,7 @@ function BriefEditor({
     });
 
     if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message ?? "Revisa el brief antes de guardarlo.");
+      setFormError(t("briefValidationError"));
       return;
     }
 
@@ -407,7 +455,9 @@ function BriefEditor({
       await onSave(parsed.data);
       setEditing(false);
     } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : "No se pudo guardar el brief.");
+      setFormError(
+        cause instanceof Error ? cause.message : t("saveBriefError"),
+      );
     }
   }
 
@@ -416,23 +466,23 @@ function BriefEditor({
       <section className="space-y-6">
         <div>
           <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
-            Brief de investigación
+            {t("researchBrief")}
           </p>
           <h2 className="mt-2 text-2xl font-semibold text-zinc-950">{brief.product}</h2>
           <p className="mt-2 text-sm text-zinc-600">
-            Revisa el brief aprobado. Puedes editarlo antes de continuar.
+            {t("reviewApprovedBrief")}
           </p>
         </div>
         <dl className="grid gap-4 md:grid-cols-2">
-          <BriefFact label="Problema" value={brief.problem} />
-          <BriefFact label="Segmento objetivo" value={brief.segment} />
-          <BriefFact label="Mercado" value={brief.market} />
-          <BriefFact label="Pregunta de investigación" value={brief.researchQuestion} />
-          <BriefFact label="Propuesta de valor propia" value={brief.ownValueProp || "No informada"} />
-          <BriefFact label="Precio propio" value={brief.ownPricing || "No informado"} />
+          <BriefFact label={t("problem")} value={brief.problem} />
+          <BriefFact label={t("targetSegment")} value={brief.segment} />
+          <BriefFact label={t("market")} value={brief.market} />
+          <BriefFact label={t("researchQuestionLabel")} value={brief.researchQuestion} />
+          <BriefFact label={t("ownValueProp")} value={brief.ownValueProp || t("notProvided")} />
+          <BriefFact label={t("ownPrice")} value={brief.ownPricing || t("notProvidedMasculine")} />
         </dl>
         <div className="rounded-2xl border border-zinc-200 p-5">
-          <h3 className="font-semibold text-zinc-900">Dimensiones de comparación</h3>
+          <h3 className="font-semibold text-zinc-900">{t("comparisonDimensions")}</h3>
           <ul className="mt-3 flex flex-wrap gap-2">
             {brief.dimensions.map((dimension) => (
               <li
@@ -446,14 +496,19 @@ function BriefEditor({
         </div>
         <details className="rounded-2xl border border-zinc-200 p-5">
           <summary className="cursor-pointer font-semibold text-zinc-900">
-            Ver respuestas de la entrevista ({brief.qa.length})
+            {t("interviewAnswers", { count: brief.qa.length })}
           </summary>
           <dl className="mt-4 space-y-4">
             {brief.qa.map((item, index) => (
               <div key={`${item.question}-${index}`}>
                 <dt className="text-sm font-semibold text-zinc-800">{item.question}</dt>
                 <dd className="mt-1 whitespace-pre-wrap text-sm leading-6 text-zinc-600">
-                  {item.answer}
+                  {item.question.trim().toLowerCase() === "idioma"
+                    ? researchLanguageDisplayName(
+                        normalizeResearchLanguage(item.answer),
+                        locale,
+                      )
+                    : item.answer}
                 </dd>
               </div>
             ))}
@@ -464,7 +519,7 @@ function BriefEditor({
           onClick={() => setEditing(true)}
           className="rounded-xl border border-zinc-300 px-5 py-3 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50"
         >
-          Editar brief
+          {t("editBrief")}
         </button>
       </section>
     );
@@ -474,28 +529,27 @@ function BriefEditor({
     <form onSubmit={submit} className="space-y-6">
       <div>
         <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
-          Revisión del brief
+          {t("briefReview")}
         </p>
         <h2 className="mt-2 text-2xl font-semibold text-zinc-950">
-          Edita y aprueba el brief
+          {t("editAndApproveBrief")}
         </h2>
         <p className="mt-2 text-sm leading-6 text-zinc-600">
-          Las cuatro dimensiones base son obligatorias. La pregunta de
-          investigación no puede quedar vacía.
+          {t("requiredDimensionsHint")}
         </p>
       </div>
       <ErrorNotice message={formError} />
       <div className="grid gap-5 md:grid-cols-2">
         <FormField
           id="brief-product"
-          label="Producto"
+          label={t("product")}
           value={draft.product}
           required
           onChange={(value) => updateBrief("product", value)}
         />
         <FormField
           id="brief-problem"
-          label="Problema que resuelve"
+          label={t("problemSolved")}
           value={draft.problem}
           required
           rows={3}
@@ -503,7 +557,7 @@ function BriefEditor({
         />
         <FormField
           id="brief-segment"
-          label="Segmento objetivo"
+          label={t("targetSegment")}
           value={draft.segment}
           required
           rows={3}
@@ -511,14 +565,14 @@ function BriefEditor({
         />
         <FormField
           id="brief-market"
-          label="Mercado"
+          label={t("market")}
           value={draft.market}
           required
           onChange={(value) => updateBrief("market", value)}
         />
         <FormField
           id="brief-research-question"
-          label="Pregunta de investigación"
+          label={t("researchQuestionLabel")}
           value={draft.researchQuestion}
           required
           rows={3}
@@ -526,20 +580,20 @@ function BriefEditor({
         />
         <FormField
           id="brief-value-prop"
-          label="Propuesta de valor propia"
+          label={t("ownValueProp")}
           value={draft.ownValueProp}
           rows={3}
           onChange={(value) => updateBrief("ownValueProp", value)}
         />
         <FormField
           id="brief-pricing"
-          label="Precio propio"
+          label={t("ownPrice")}
           value={draft.ownPricing}
           onChange={(value) => updateBrief("ownPricing", value)}
         />
         <FormField
           id="brief-dimensions"
-          label="Dimensiones (una por línea)"
+          label={t("researchDimensionsLines")}
           value={dimensionsText}
           required
           rows={7}
@@ -548,14 +602,19 @@ function BriefEditor({
       </div>
       <details className="rounded-2xl border border-zinc-200 p-5">
         <summary className="cursor-pointer font-semibold text-zinc-900">
-          Respuestas guardadas de la entrevista ({brief.qa.length})
+          {t("savedInterviewAnswers", { count: brief.qa.length })}
         </summary>
         <dl className="mt-4 space-y-4">
           {brief.qa.map((item, index) => (
             <div key={`${item.question}-${index}`}>
               <dt className="text-sm font-semibold text-zinc-800">{item.question}</dt>
               <dd className="mt-1 whitespace-pre-wrap text-sm leading-6 text-zinc-600">
-                {item.answer}
+                {item.question.trim().toLowerCase() === "idioma"
+                  ? researchLanguageDisplayName(
+                      normalizeResearchLanguage(item.answer),
+                      locale,
+                    )
+                  : item.answer}
               </dd>
             </div>
           ))}
@@ -572,7 +631,7 @@ function BriefEditor({
             }}
             className="rounded-xl border border-zinc-300 px-5 py-3 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50"
           >
-            Deshacer cambios
+            {t("undoChanges")}
           </button>
         ) : (
           <button
@@ -580,7 +639,7 @@ function BriefEditor({
             onClick={() => setEditing(false)}
             className="rounded-xl border border-zinc-300 px-5 py-3 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50"
           >
-            Cancelar
+            {t("cancel")}
           </button>
         )}
         <button
@@ -588,7 +647,11 @@ function BriefEditor({
           disabled={busy}
           className="rounded-xl bg-emerald-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
         >
-          {busy ? "Guardando..." : forceEdit ? "Aprobar y guardar brief" : "Guardar cambios"}
+          {busy
+            ? t("saving")
+            : forceEdit
+              ? t("approveAndSaveBrief")
+              : t("saveChanges")}
         </button>
       </div>
     </form>
@@ -607,6 +670,7 @@ function BriefFact({ label, value }: { label: string; value: string }) {
 }
 
 export default function Dashboard() {
+  const { locale, setLocale, t } = useI18n();
   const [projects, setProjects] = useState<ProjectListItem[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [detail, setDetail] = useState<{
@@ -619,10 +683,15 @@ export default function Dashboard() {
   const [projectName, setProjectName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [projectDialog, setProjectDialog] = useState<
+    { kind: "rename" | "delete"; projectId: string; name: string } | null
+  >(null);
+  const [dialogName, setDialogName] = useState("");
+  const [dialogError, setDialogError] = useState("");
 
   useEffect(() => {
     let active = true;
-    void fetchProjects()
+    void fetchProjects(locale)
       .then((result) => {
         if (active) {
           setProjects(result);
@@ -630,7 +699,11 @@ export default function Dashboard() {
       })
       .catch((cause: unknown) => {
         if (active) {
-          setError(cause instanceof Error ? cause.message : "No se pudieron cargar los proyectos.");
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : t("loadProjectsError"),
+          );
         }
       })
       .finally(() => {
@@ -642,28 +715,38 @@ export default function Dashboard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [locale, t]);
 
   async function reloadProjects() {
-    setProjects(await fetchProjects());
+    setProjects(await fetchProjects(locale));
   }
 
   async function createNewProject(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = CreateProjectRequestSchema.safeParse({ name: projectName });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "Escribe un nombre para el proyecto.");
+      setError(
+        translateServerMessage(
+          locale,
+          parsed.error.issues[0]?.message ?? t("projectNameRequired"),
+        ),
+      );
       return;
     }
 
     setBusy(true);
     setError("");
     try {
-      const result = await apiRequest("/api/projects", CreateProjectResponseSchema, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(parsed.data),
-      });
+      const result = await apiRequest(
+        "/api/projects",
+        CreateProjectResponseSchema,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.data),
+        },
+        locale,
+      );
       const projectListItem = ProjectListItemSchema.parse({
         ...result.project,
         hasBrief: false,
@@ -675,7 +758,9 @@ export default function Dashboard() {
       setProjectName("");
       setCreating(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo crear el proyecto.");
+      setError(
+        cause instanceof Error ? cause.message : t("createProjectError"),
+      );
     } finally {
       setBusy(false);
     }
@@ -690,10 +775,12 @@ export default function Dashboard() {
       const result = await apiRequest(
         `/api/projects/${projectId}`,
         ProjectDetailResponseSchema,
+        undefined,
+        locale,
       );
       setDetail(result);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo abrir el proyecto.");
+      setError(cause instanceof Error ? cause.message : t("openProjectError"));
       setSelectedProjectId(null);
     } finally {
       setBusy(false);
@@ -716,6 +803,7 @@ export default function Dashboard() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind: "initial", answers }),
         },
+        locale,
       );
       setDetail((current) =>
         current?.project.id === selectedProjectId
@@ -724,7 +812,9 @@ export default function Dashboard() {
       );
       await reloadProjects();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo iniciar la entrevista.");
+      setError(
+        cause instanceof Error ? cause.message : t("startInterviewError"),
+      );
     } finally {
       setBusy(false);
     }
@@ -748,6 +838,7 @@ export default function Dashboard() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind: "follow_up", answers }),
         },
+        locale,
       );
       setDetail((current) =>
         current?.project.id === selectedProjectId
@@ -756,7 +847,9 @@ export default function Dashboard() {
       );
       await reloadProjects();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudieron enviar las respuestas.");
+      setError(
+        cause instanceof Error ? cause.message : t("submitFollowUpsError"),
+      );
     } finally {
       setBusy(false);
     }
@@ -774,15 +867,17 @@ export default function Dashboard() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ brief }),
-      });
+      }, locale);
       const result = await apiRequest(
         `/api/projects/${selectedProjectId}`,
         ProjectDetailResponseSchema,
+        undefined,
+        locale,
       );
       setDetail(result);
       await reloadProjects();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo guardar el brief.");
+      setError(cause instanceof Error ? cause.message : t("saveBriefError"));
       throw cause;
     } finally {
       setBusy(false);
@@ -795,33 +890,158 @@ export default function Dashboard() {
     setError("");
   }
 
+  function openRenameDialog(project: Project | ProjectListItem) {
+    setProjectDialog({ kind: "rename", projectId: project.id, name: project.name });
+    setDialogName(project.name);
+    setDialogError("");
+  }
+
+  function openDeleteDialog(project: Project | ProjectListItem) {
+    setProjectDialog({ kind: "delete", projectId: project.id, name: project.name });
+    setDialogError("");
+  }
+
+  function closeProjectDialog() {
+    if (busy) {
+      return;
+    }
+    setProjectDialog(null);
+    setDialogError("");
+  }
+
+  async function saveProjectName(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!projectDialog || projectDialog.kind !== "rename") {
+      return;
+    }
+
+    const parsed = UpdateProjectRequestSchema.safeParse({ name: dialogName });
+    if (!parsed.success) {
+      setDialogError(
+        translateServerMessage(
+          locale,
+          parsed.error.issues[0]?.message ?? t("projectNameRequired"),
+        ),
+      );
+      return;
+    }
+
+    setBusy(true);
+    setDialogError("");
+    try {
+      const result = await apiRequest(
+        `/api/projects/${projectDialog.projectId}`,
+        CreateProjectResponseSchema,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.data),
+        },
+        locale,
+      );
+      setProjects((current) =>
+        current.map((project) =>
+          project.id === result.project.id
+            ? { ...project, name: result.project.name }
+            : project,
+        ),
+      );
+      setDetail((current) =>
+        current?.project.id === result.project.id
+          ? { ...current, project: result.project }
+          : current,
+      );
+      setProjectDialog(null);
+      setError("");
+    } catch (cause) {
+      setDialogError(
+        cause instanceof Error ? cause.message : t("saveProjectError"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmDeleteProject() {
+    if (!projectDialog || projectDialog.kind !== "delete") {
+      return;
+    }
+
+    setBusy(true);
+    setDialogError("");
+    try {
+      await apiRequest(
+        `/api/projects/${projectDialog.projectId}`,
+        z.object({ deleted: z.literal(true) }),
+        { method: "DELETE" },
+        locale,
+      );
+      setProjects((current) =>
+        current.filter((project) => project.id !== projectDialog.projectId),
+      );
+      if (selectedProjectId === projectDialog.projectId) {
+        returnToProjects();
+      }
+      setProjectDialog(null);
+      setError("");
+    } catch (cause) {
+      setDialogError(
+        cause instanceof Error ? cause.message : t("requestError"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
       <header className="flex flex-wrap items-start justify-between gap-5 border-b border-zinc-200 pb-8">
         <div>
           <p className="text-sm font-semibold uppercase tracking-[0.24em] text-emerald-800">
-            Radar de competencia
+            {t("brand")}
           </p>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight text-zinc-950 sm:text-4xl">
-            Investigación que empieza con una buena pregunta
+            {t("homeTitle")}
           </h1>
           <p className="mt-3 max-w-2xl text-base leading-7 text-zinc-600">
-            Organiza proyectos y prepara un brief claro antes de investigar
-            información pública de competidores.
+            {t("homeDescription")}
           </p>
         </div>
-        {!selectedProjectId && (
-          <button
-            type="button"
-            onClick={() => {
-              setCreating(true);
-              setError("");
-            }}
-            className="rounded-xl bg-emerald-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-900"
+        <div className="flex flex-wrap items-center gap-3">
+          <div
+            role="group"
+            aria-label={t("languageSelector")}
+            className="inline-flex rounded-xl border border-zinc-300 bg-white p-1"
           >
-            Nuevo proyecto
-          </button>
-        )}
+            {(["es", "en"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={locale === option}
+                onClick={() => setLocale(option)}
+                className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                  locale === option
+                    ? "bg-emerald-800 text-white"
+                    : "text-zinc-700 hover:bg-zinc-100"
+                }`}
+              >
+                {option.toUpperCase()}
+              </button>
+            ))}
+          </div>
+          {!selectedProjectId && (
+            <button
+              type="button"
+              onClick={() => {
+                setCreating(true);
+                setError("");
+              }}
+              className="rounded-xl bg-emerald-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-900"
+            >
+              {t("newProject")}
+            </button>
+          )}
+        </div>
       </header>
 
       <div className="mt-6">
@@ -836,33 +1056,51 @@ export default function Dashboard() {
             disabled={busy}
             className="mb-6 text-sm font-semibold text-emerald-800 hover:text-emerald-950 disabled:cursor-wait disabled:opacity-60"
           >
-            ← Todos los proyectos
+            {t("allProjects")}
           </button>
           {detail ? (
             <article className="rounded-3xl border border-zinc-200 bg-white p-5 shadow-sm sm:p-8">
               <div className="mb-8 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-5">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-500">
-                    Proyecto
+                    {t("project")}
                   </p>
                   <h2 className="mt-1 text-xl font-semibold text-zinc-950">
                     {detail.project.name}
                   </h2>
                 </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openRenameDialog(detail.project)}
+                    disabled={busy}
+                    className="rounded-lg border border-zinc-300 px-3 py-2 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    {t("renameProject")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDeleteDialog(detail.project)}
+                    disabled={busy}
+                    className="rounded-lg border border-red-300 px-3 py-2 text-sm font-semibold text-red-800 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    {t("deleteProject")}
+                  </button>
+                </div>
                 {detail.intake && (
                   <span className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-700">
                     {detail.intake.status === "approved"
-                      ? "Brief aprobado"
+                      ? t("approved")
                       : detail.intake.status === "review"
-                        ? "Pendiente de aprobación"
+                        ? t("awaitingApproval")
                         : detail.intake.status === "awaiting_answers"
-                          ? "Entrevista en curso"
-                          : "Entrevista iniciada"}
+                          ? t("interviewInProgressShort")
+                          : t("interviewStartedShort")}
                   </span>
                 )}
               </div>
 
-              {busy && !detail.intake && <p className="text-sm text-zinc-600">Cargando...</p>}
+              {busy && !detail.intake && <p className="text-sm text-zinc-600">{t("loading")}</p>}
               {detail.intake?.status === "awaiting_answers" && (
                 <FollowUpForm
                   key={`${detail.project.id}-${detail.intake.followUpRounds}`}
@@ -900,7 +1138,8 @@ export default function Dashboard() {
               {(!detail.intake || detail.intake.status === "started") && (
                 <IntakeForm
                   key={`${detail.project.id}-intake`}
-                  initialAnswers={detail.intake?.answers ?? emptyAnswers()}
+                  initialAnswers={detail.intake?.answers ?? emptyAnswers(locale)}
+                  fresh={!detail.intake}
                   busy={busy}
                   onSubmit={startInterview}
                 />
@@ -908,7 +1147,7 @@ export default function Dashboard() {
             </article>
           ) : (
             <p className="rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600">
-              Cargando proyecto...
+              {t("loadingProject")}
             </p>
           )}
         </section>
@@ -922,10 +1161,10 @@ export default function Dashboard() {
               <div className="flex-1">
                 <FormField
                   id="project-name"
-                  label="Nombre del proyecto"
+                  label={t("createProjectTitle")}
                   value={projectName}
                   required
-                  placeholder="Por ejemplo, nuevo producto o iniciativa"
+                  placeholder={t("createProjectPlaceholder")}
                   onChange={setProjectName}
                 />
               </div>
@@ -939,14 +1178,14 @@ export default function Dashboard() {
                   }}
                   className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-white"
                 >
-                  Cancelar
+                  {t("cancel")}
                 </button>
                 <button
                   type="submit"
                   disabled={busy}
                   className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-60"
                 >
-                  {busy ? "Creando..." : "Crear proyecto"}
+                  {busy ? t("creating") : t("createProject")}
                 </button>
               </div>
             </form>
@@ -955,25 +1194,28 @@ export default function Dashboard() {
           <div className="flex items-end justify-between gap-4">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
-                Proyectos guardados
+                {t("savedProjects")}
               </p>
               <h2 className="mt-2 text-2xl font-semibold text-zinc-950">
-                Continúa donde lo dejaste
+                {t("continueWhereLeft")}
               </h2>
             </div>
-            <span className="text-sm text-zinc-500">{projects.length} proyectos</span>
+            <span className="text-sm text-zinc-500">
+              {projects.length === 1
+                ? t("oneProjectCount")
+                : t("manyProjectsCount", { count: projects.length })}
+            </span>
           </div>
 
           {loadingProjects ? (
             <p className="rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600">
-              Cargando proyectos...
+              {t("loadingProjects")}
             </p>
           ) : projects.length === 0 ? (
             <div className="rounded-3xl border border-dashed border-zinc-300 bg-white p-8 text-center">
-              <h3 className="text-lg font-semibold text-zinc-900">Aún no hay proyectos</h3>
+              <h3 className="text-lg font-semibold text-zinc-900">{t("noProjectsYet")}</h3>
               <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-zinc-600">
-                Crea uno para comenzar la entrevista de contexto y definir la
-                pregunta que guiará el benchmark.
+                {t("createToStart")}
               </p>
               {!creating && (
                 <button
@@ -981,7 +1223,7 @@ export default function Dashboard() {
                   onClick={() => setCreating(true)}
                   className="mt-5 rounded-xl bg-emerald-800 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900"
                 >
-                  Crear primer proyecto
+                  {t("createFirstProject")}
                 </button>
               )}
             </div>
@@ -989,35 +1231,57 @@ export default function Dashboard() {
             <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {projects.map((project) => (
                 <li key={project.id}>
-                  <button
-                    type="button"
-                    onClick={() => void openProject(project.id)}
-                    disabled={busy}
-                    className="group flex h-full w-full flex-col rounded-3xl border border-zinc-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md disabled:opacity-60"
-                  >
-                    <span className="flex w-full items-center justify-between gap-3">
-                      <span className="text-lg font-semibold text-zinc-950">
-                        {project.name}
+                  <article className="flex h-full flex-col rounded-3xl border border-zinc-200 bg-white p-5 shadow-sm transition hover:border-emerald-300 hover:shadow-md">
+                    <button
+                      type="button"
+                      onClick={() => void openProject(project.id)}
+                      disabled={busy}
+                      className="group flex w-full flex-col text-left disabled:opacity-60"
+                    >
+                      <span className="flex w-full items-center justify-between gap-3">
+                        <span className="text-lg font-semibold text-zinc-950">
+                          {project.name}
+                        </span>
+                        <span className="text-emerald-800 transition group-hover:translate-x-1">
+                          →
+                        </span>
                       </span>
-                      <span className="text-emerald-800 transition group-hover:translate-x-1">
-                        →
+                      <span className="mt-2 text-xs text-zinc-500">
+                        {t("createdOn", {
+                          date: formatColombiaDate(project.createdAt),
+                        })}
                       </span>
-                    </span>
-                    <span className="mt-2 text-xs text-zinc-500">
-                      Creado el {project.createdAt.slice(0, 10)}
-                    </span>
-                    <span className="mt-5 inline-flex w-fit rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-700">
-                      {project.hasBrief
-                        ? "Brief aprobado"
-                        : project.intakeStatus === "awaiting_answers"
-                          ? "Entrevista en curso"
-                          : project.intakeStatus === "review"
-                            ? "Brief por aprobar"
-                            : project.intakeStatus === "started"
-                              ? "Entrevista iniciada"
-                              : "Por comenzar"}
-                    </span>
-                  </button>
+                      <span className="mt-5 inline-flex w-fit rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-700">
+                        {project.hasBrief
+                          ? t("approvedBrief")
+                          : project.intakeStatus === "awaiting_answers"
+                            ? t("interviewInProgress")
+                            : project.intakeStatus === "review"
+                              ? t("briefPendingApproval")
+                              : project.intakeStatus === "started"
+                                ? t("interviewStarted")
+                                : t("notStarted")}
+                      </span>
+                    </button>
+                    <div className="mt-4 flex gap-2 border-t border-zinc-100 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => openRenameDialog(project)}
+                        disabled={busy}
+                        className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                      >
+                        {t("renameProject")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDeleteDialog(project)}
+                        disabled={busy}
+                        className="rounded-lg border border-red-300 px-3 py-2 text-xs font-semibold text-red-800 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        {t("deleteProject")}
+                      </button>
+                    </div>
+                  </article>
                 </li>
               ))}
             </ul>
@@ -1026,9 +1290,84 @@ export default function Dashboard() {
       )}
 
       <footer className="mt-12 border-t border-zinc-200 pt-5 text-xs leading-5 text-zinc-500">
-        El brief se guarda en el almacenamiento local del proyecto. Las claves
-        de servicios se mantienen solo en el servidor.
+        {t("footer")}
       </footer>
+      {projectDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="project-dialog-title"
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <h2
+              id="project-dialog-title"
+              className="text-xl font-semibold text-zinc-950"
+            >
+              {projectDialog.kind === "rename"
+                ? t("renameTitle")
+                : t("deleteTitle")}
+            </h2>
+            {projectDialog.kind === "rename" ? (
+              <form onSubmit={saveProjectName} className="mt-4 space-y-4">
+                <p className="text-sm leading-6 text-zinc-600">
+                  {t("renameDescription")}
+                </p>
+                <FormField
+                  id="rename-project-name"
+                  label={t("projectName")}
+                  value={dialogName}
+                  required
+                  onChange={setDialogName}
+                />
+                <ErrorNotice message={dialogError} />
+                <div className="flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={closeProjectDialog}
+                    disabled={busy}
+                    className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    {t("cancel")}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+                  >
+                    {busy ? t("saving") : t("saveName")}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="mt-4 space-y-5">
+                <p className="text-sm leading-6 text-zinc-700">
+                  {t("deleteConfirmation", { name: projectDialog.name })}
+                </p>
+                <ErrorNotice message={dialogError} />
+                <div className="flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={closeProjectDialog}
+                    disabled={busy}
+                    className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    {t("cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void confirmDeleteProject()}
+                    disabled={busy}
+                    className="rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+                  >
+                    {busy ? t("deleting") : t("confirmDelete")}
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </main>
   );
 }

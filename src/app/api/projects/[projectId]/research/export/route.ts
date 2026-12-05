@@ -5,14 +5,22 @@ import {
   includesPartialEvidence,
 } from "@/server/research-dataset";
 import type { ResearchExportData } from "@/lib/research-export";
+import { AppLocaleSchema } from "@/lib/language";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: RouteContext,
 ): Promise<Response> {
   const { projectId } = await params;
+  const requestedLocale =
+    new URL(request.url).searchParams.get("locale") ?? "es";
+  const parsedLocale = AppLocaleSchema.safeParse(requestedLocale);
+  if (!parsedLocale.success) {
+    return Response.json({ error: "El idioma de exportación no es válido." }, { status: 400 });
+  }
+  const locale = parsedLocale.data;
   const project = getProject(projectId);
   if (!project) {
     return Response.json({ error: "No se encontró el proyecto." }, { status: 404 });
@@ -81,7 +89,7 @@ export async function GET(
   };
 
   try {
-    const workbook = await buildResearchWorkbook(exportData);
+    const workbook = await buildResearchWorkbook(exportData, locale);
     const body = new ArrayBuffer(workbook.byteLength);
     new Uint8Array(body).set(workbook);
     return new Response(body, {

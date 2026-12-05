@@ -4,6 +4,8 @@ import {
   type ResearchExportData,
 } from "@/lib/research-export";
 import { normalizeDimensionKey, type MatrixCellSchema } from "@/lib/schemas";
+import type { AppLocale } from "@/lib/language";
+import { translate } from "@/i18n/messages";
 import type { z } from "zod";
 
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
@@ -14,19 +16,21 @@ type InsightItem = {
   includesPartialEvidence: boolean;
 };
 
-const statusLabels: Record<MatrixCell["status"], string> = {
-  encontrado: "Encontrado",
-  parcial: "Parcial",
-  no_encontrado: "No encontrado",
-  evidencia_no_verificada: "Evidencia no verificada",
-};
+function statusLabels(locale: AppLocale): Record<MatrixCell["status"], string> {
+  return {
+    encontrado: translate(locale, "found"),
+    parcial: translate(locale, "partial"),
+    no_encontrado: translate(locale, "notFound"),
+    evidencia_no_verificada: translate(locale, "unverifiedEvidence"),
+  };
+}
 
-function formatBogotaDateTime(value: string): string {
+function formatBogotaDateTime(value: string, locale: AppLocale): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
-    return "Fecha no disponible";
+    return translate(locale, "dateUnavailable");
   }
-  const parts = new Intl.DateTimeFormat("es-CO", {
+  const parts = new Intl.DateTimeFormat(locale === "es" ? "es-CO" : "en-GB", {
     timeZone: "America/Bogota",
     day: "2-digit",
     month: "2-digit",
@@ -40,21 +44,25 @@ function formatBogotaDateTime(value: string): string {
   return `${part("day")}/${part("month")}/${part("year")} ${part("hour")}:${part("minute")}`;
 }
 
-function readDateRange(cells: MatrixCell[]): string {
+function readDateRange(cells: MatrixCell[], locale: AppLocale): string {
   const timestamps = cells
     .flatMap((cell) => cell.reviewedPages.map((page) => page.fetchedAt))
     .map((value) => Date.parse(value))
     .filter((timestamp) => Number.isFinite(timestamp));
   const uniqueTimestamps = [...new Set(timestamps)].sort((a, b) => a - b);
   if (uniqueTimestamps.length === 0) {
-    return "Sin páginas leídas";
+    return translate(locale, "noPagesRead");
   }
-  const first = formatBogotaDateTime(new Date(uniqueTimestamps[0]).toISOString());
+  const first = formatBogotaDateTime(
+    new Date(uniqueTimestamps[0]).toISOString(),
+    locale,
+  );
   if (uniqueTimestamps.length === 1) {
     return first;
   }
   const last = formatBogotaDateTime(
     new Date(uniqueTimestamps[uniqueTimestamps.length - 1]).toISOString(),
+    locale,
   );
   return `${first} – ${last}`;
 }
@@ -125,6 +133,7 @@ function citationDetails(
 function formattedCitations(
   citations: Citation[],
   data: ResearchExportData,
+  locale: AppLocale,
 ): string {
   return citations
     .map((citation) => {
@@ -136,8 +145,10 @@ function formattedCitations(
         data.brief.dimensions,
       );
       const sources = sourceUrlsForCitation(citation, data);
-      return `${competitor?.name ?? "Competidor"} — ${dimension}\n${
-        sources.length > 0 ? sources.join("\n") : "Sin páginas revisadas"
+      return `${competitor?.name ?? translate(locale, "competitorFallback")} — ${dimension}\n${
+        sources.length > 0
+          ? sources.join("\n")
+          : translate(locale, "noReviewedPages")
       }`;
     })
     .join("\n\n");
@@ -184,13 +195,16 @@ function addTableSheet(
 function insightRows(
   items: InsightItem[],
   data: ResearchExportData,
+  locale: AppLocale,
 ): Array<Array<string | number>> {
   return items.map((item, index) => {
     const details = citationDetails(item.citations, data);
     return [
       index + 1,
       item.text,
-      item.includesPartialEvidence ? "Sí" : "No",
+      item.includesPartialEvidence
+        ? translate(locale, "answerYes")
+        : translate(locale, "answerNo"),
       details.competitors,
       details.dimensions,
       details.sources,
@@ -207,7 +221,7 @@ function hasPublishedPrice(text: string): boolean {
 }
 
 function indicatesNoPublishedPrices(value: string): boolean {
-  return /\b(?:sin\s+(?:precios?|montos?)(?:\s+publicados?)?|no\s+(?:hay|existen)\s+(?:montos?|precios?)(?:\s+publicados?)?|no\s+se\s+(?:publican|publica|han\s+publicado)\s+(?:los\s+)?(?:precios?|montos?)|(?:precios?|montos?)\s+no\s+(?:se\s+)?publicados?)\b/i.test(
+  return /\b(?:sin\s+(?:precios?|montos?)(?:\s+publicados?)?|no\s+(?:hay|existen)\s+(?:montos?|precios?)(?:\s+publicados?)?|no\s+se\s+(?:publican|publica|han\s+publicado)\s+(?:los\s+)?(?:precios?|montos?)|(?:precios?|montos?)\s+no\s+(?:se\s+)?publicados?|no\s+published\s+prices?|prices?\s+not\s+published|no\s+prices?\s+(?:are\s+)?published)\b/i.test(
     value,
   );
 }
@@ -215,9 +229,10 @@ function indicatesNoPublishedPrices(value: string): boolean {
 function comparativeCellContent(
   cell: MatrixCell,
   dimension: string,
+  locale: AppLocale,
 ): string {
   if (cell.status === "no_encontrado") {
-    return statusLabels.no_encontrado;
+    return translate(locale, "notFound");
   }
 
   const storedText = `${cell.value} ${cell.evidence ?? ""}`;
@@ -228,7 +243,7 @@ function comparativeCellContent(
     isPriceDimension &&
     !indicatesNoPublishedPrices(cell.value) &&
     !hasPublishedPrice(storedText)
-      ? `Sin precios publicados — ${cell.value}`
+      ? `${translate(locale, "noPricesPublished")} — ${cell.value}`
       : cell.value;
   return value;
 }
@@ -263,11 +278,24 @@ function dimensionCell(
   );
 }
 
-function coverageLabel(found: number, partial: number, total: number): string {
-  const partialLabel = partial === 1 ? "parcial" : "parciales";
+function coverageLabel(
+  found: number,
+  partial: number,
+  total: number,
+  locale: AppLocale,
+): string {
+  const partialLabel = translate(
+    locale,
+    partial === 1 ? "singularPartialLabel" : "pluralPartialLabel",
+  );
   return partial > 0
-    ? `${found} de ${total} (+${partial} ${partialLabel})`
-    : `${found} de ${total}`;
+    ? translate(locale, "coverageWithPartial", {
+        found,
+        total,
+        partial,
+        partialLabel,
+      })
+    : translate(locale, "coverageWithoutPartial", { found, total });
 }
 
 function competitorSources(
@@ -292,8 +320,14 @@ function competitorSources(
     .join("\n");
 }
 
-function addSummarySheet(workbook: ExcelJS.Workbook, data: ResearchExportData) {
-  const worksheet = workbook.addWorksheet("Resumen");
+function addSummarySheet(
+  workbook: ExcelJS.Workbook,
+  data: ResearchExportData,
+  locale: AppLocale,
+) {
+  const t = (key: Parameters<typeof translate>[1]) => translate(locale, key);
+  const statuses = statusLabels(locale);
+  const worksheet = workbook.addWorksheet(t("summarySheet"));
   worksheet.columns = [
     { width: 30 },
     { width: 72 },
@@ -301,7 +335,7 @@ function addSummarySheet(workbook: ExcelJS.Workbook, data: ResearchExportData) {
     { width: 18 },
   ];
   worksheet.mergeCells("A1:D1");
-  worksheet.getCell("A1").value = "Cómo leer este archivo";
+  worksheet.getCell("A1").value = t("howToReadFile");
   worksheet.getCell("A1").font = { bold: true, color: { argb: "FFFFFFFF" }, size: 14 };
   worksheet.getCell("A1").fill = {
     type: "pattern",
@@ -309,11 +343,11 @@ function addSummarySheet(workbook: ExcelJS.Workbook, data: ResearchExportData) {
     fgColor: { argb: "FF166534" },
   };
   const readingGuide = [
-    "Encontrado: la página del competidor dice el dato de forma clara y completa; incluye la cita textual y el enlace.",
-    "Parcial: la página menciona el tema, pero sin el detalle completo (por ejemplo, dice que hay estados de pago, pero no cuáles).",
-    "No encontrado: el dato no aparece en las páginas revisadas. No significa que el competidor no lo tenga, solo que no lo publica en esas páginas.",
-    "Evidencia no verificada: la cita no se pudo comprobar en la página; revisar antes de usar.",
-    "Cobertura: cuántas de las dimensiones del brief tienen información encontrada para cada competidor, y cuántas solo parcial.",
+    t("guideFound"),
+    t("guidePartial"),
+    t("guideNotFound"),
+    t("guideUnverified"),
+    t("guideCoverage"),
   ];
   readingGuide.forEach((text, index) => {
     const rowNumber = index + 2;
@@ -322,7 +356,7 @@ function addSummarySheet(workbook: ExcelJS.Workbook, data: ResearchExportData) {
   });
 
   worksheet.mergeCells("A8:D8");
-  worksheet.getCell("A8").value = "Respuesta a la pregunta de investigación";
+  worksheet.getCell("A8").value = t("answerToResearchQuestion");
   worksheet.getCell("A8").font = { bold: true, color: { argb: "FFFFFFFF" }, size: 14 };
   worksheet.getCell("A8").fill = {
     type: "pattern",
@@ -342,23 +376,24 @@ function addSummarySheet(workbook: ExcelJS.Workbook, data: ResearchExportData) {
           : "FFFFF2CC",
     },
   };
-  worksheet.getCell("A12").value = "Estado de respuesta";
+  worksheet.getCell("A12").value = t("responseStatus");
   worksheet.getCell("B12").value =
     data.insights.answerability.status === "sufficient"
-      ? "Evidencia suficiente"
-      : "Evidencia insuficiente";
-  worksheet.getCell("C12").value = "Usa evidencia parcial";
+      ? t("sufficientEvidenceLabel")
+      : t("insufficientEvidenceLabel");
+  worksheet.getCell("C12").value = t("usesPartialEvidence");
   worksheet.getCell("D12").value = data.insights.answerability
     .includesPartialEvidence
-    ? "Sí"
-    : "No";
-  worksheet.getCell("A13").value = "Celdas citadas";
+    ? t("answerYes")
+    : t("answerNo");
+  worksheet.getCell("A13").value = t("citedCells");
   worksheet.mergeCells("B13:D15");
   worksheet.getCell("B13").value = formattedCitations(
     data.insights.answerability.citations,
     data,
+    locale,
   );
-  worksheet.getCell("A17").value = "Datos del proyecto";
+  worksheet.getCell("A17").value = t("projectData");
   worksheet.mergeCells("A17:B17");
   worksheet.getCell("A17").font = { bold: true, color: { argb: "FFFFFFFF" } };
   worksheet.getCell("A17").fill = {
@@ -366,16 +401,19 @@ function addSummarySheet(workbook: ExcelJS.Workbook, data: ResearchExportData) {
     pattern: "solid",
     fgColor: { argb: "FF166534" },
   };
-  worksheet.getRow(18).values = ["Dato", "Valor"];
+  worksheet.getRow(18).values = [t("dataColumn"), t("valueColumn")];
   const metadataRows = [
-    ["Nombre del proyecto", data.projectName],
-    ["Pregunta de investigación", data.brief.researchQuestion],
-    ["Competidores", data.competitors.map((item) => item.name).join("\n")],
-    ["Fecha de lectura", readDateRange(data.cells)],
-    ["Fecha de generación", formatBogotaDateTime(data.insights.generatedAt)],
+    [t("projectNameLabel"), data.projectName],
+    [t("researchQuestionLabel"), data.brief.researchQuestion],
+    [t("competitorsLabel"), data.competitors.map((item) => item.name).join("\n")],
+    [t("readDateLabel"), readDateRange(data.cells, locale)],
+    [
+      t("generationDateLabel"),
+      formatBogotaDateTime(data.insights.generatedAt, locale),
+    ],
   ];
   metadataRows.forEach((row) => worksheet.addRow(row));
-  worksheet.getCell("A25").value = "Conteo por estado";
+  worksheet.getCell("A25").value = t("statusCount");
   worksheet.mergeCells("A25:B25");
   worksheet.getCell("A25").font = { bold: true, color: { argb: "FFFFFFFF" } };
   worksheet.getCell("A25").fill = {
@@ -383,7 +421,7 @@ function addSummarySheet(workbook: ExcelJS.Workbook, data: ResearchExportData) {
     pattern: "solid",
     fgColor: { argb: "FF166534" },
   };
-  worksheet.getRow(26).values = ["Estado", "Cantidad"];
+  worksheet.getRow(26).values = [t("markdownStatus"), t("quantity")];
   const statusOrder: MatrixCell["status"][] = [
     "encontrado",
     "parcial",
@@ -393,7 +431,7 @@ function addSummarySheet(workbook: ExcelJS.Workbook, data: ResearchExportData) {
   statusOrder.forEach((status, index) => {
     const row = worksheet.getRow(27 + index);
     row.values = [
-      statusLabels[status],
+      statuses[status],
       data.cells.filter((cell) => cell.status === status).length,
     ];
     applyStatusFill(row.getCell(1), status);
@@ -417,21 +455,23 @@ function addSummarySheet(workbook: ExcelJS.Workbook, data: ResearchExportData) {
 function addComparativeSheet(
   workbook: ExcelJS.Workbook,
   data: ResearchExportData,
+  locale: AppLocale,
 ): void {
-  const worksheet = workbook.addWorksheet("Comparativo");
+  const t = (key: Parameters<typeof translate>[1]) => translate(locale, key);
+  const worksheet = workbook.addWorksheet(t("comparativeSheet"));
   const dimensions = data.brief.dimensions;
   const headers = [
-    "Competidor",
+    t("competitorName"),
     ...dimensions.map((dimension) => displayDimension(dimension, dimensions)),
-    "Cobertura",
-    "Fuentes",
+    t("coverage"),
+    t("sources"),
   ];
   const legend = worksheet.addRow([
-    "Leyenda",
-    "Encontrado",
-    "Parcial",
-    "No encontrado",
-    "Evidencia no verificada",
+    t("legend"),
+    t("found"),
+    t("partial"),
+    t("notFound"),
+    t("unverifiedEvidence"),
   ]);
   const legendStatuses: MatrixCell["status"][] = [
     "encontrado",
@@ -452,9 +492,9 @@ function addComparativeSheet(
     return [
       competitor.name,
       ...cells.map((cell, index) =>
-        cell ? comparativeCellContent(cell, dimensions[index]) : "",
+        cell ? comparativeCellContent(cell, dimensions[index], locale) : "",
       ),
-      coverageLabel(found, partial, dimensions.length),
+      coverageLabel(found, partial, dimensions.length, locale),
       competitorSources(competitor.id, data),
     ];
   });
@@ -490,7 +530,7 @@ function addComparativeSheet(
       }
       const cell = worksheet.getCell(competitorIndex + 3, dimensionIndex + 2);
       applyStatusFill(cell, cellData.status);
-      cell.value = comparativeCellContent(cellData, dimension);
+      cell.value = comparativeCellContent(cellData, dimension, locale);
     });
   });
   worksheet.views = [{ state: "frozen", xSplit: 1, ySplit: 2 }];
@@ -501,19 +541,20 @@ function addInsightSheet(
   name: string,
   items: InsightItem[],
   data: ResearchExportData,
+  locale: AppLocale,
 ): void {
   addTableSheet(
     workbook,
     name,
     [
       "#",
-      "Texto",
-      "¿Usa evidencia parcial?",
-      "Competidores",
-      "Dimensiones",
-      "Fuentes",
+      translate(locale, "insightText"),
+      translate(locale, "usesPartialQuestion"),
+      translate(locale, "competitorsLabel"),
+      translate(locale, "markdownDimension"),
+      translate(locale, "sources"),
     ],
-    insightRows(items, data),
+    insightRows(items, data, locale),
   );
 }
 
@@ -543,16 +584,25 @@ function orderedMatrixCells(data: ResearchExportData): MatrixCell[] {
 function addDetailSheet(
   workbook: ExcelJS.Workbook,
   data: ResearchExportData,
+  locale: AppLocale,
 ): void {
+  const statuses = statusLabels(locale);
   const worksheet = addTableSheet(
     workbook,
-    "Detalle",
-    ["Competidor", "Dimensión", "Estado", "Valor", "Evidencia", "URL fuente"],
+    translate(locale, "detailSheet"),
+    [
+      translate(locale, "competitorName"),
+      translate(locale, "markdownDimension"),
+      translate(locale, "markdownStatus"),
+      translate(locale, "markdownValue"),
+      translate(locale, "markdownEvidence"),
+      translate(locale, "csvSourceUrl"),
+    ],
     orderedMatrixCells(data).map((cell) => [
       data.competitors.find((item) => item.id === cell.competitorId)?.name ??
-        "Competidor",
+        translate(locale, "competitorFallback"),
       displayDimension(cell.dimension, data.brief.dimensions),
-      statusLabels[cell.status],
+      statuses[cell.status],
       cell.value,
       cell.evidence ?? "",
       matrixSourceUrl(cell),
@@ -566,39 +616,66 @@ function addDetailSheet(
 function addValidationSheet(
   workbook: ExcelJS.Workbook,
   data: ResearchExportData,
+  locale: AppLocale,
 ): void {
+  const statuses = statusLabels(locale);
   addTableSheet(
     workbook,
-    "Por validar",
-    ["Competidor", "Dimensión", "Estado", "Páginas revisadas", "Acción sugerida"],
+    translate(locale, "validationSheet"),
+    [
+      translate(locale, "competitorName"),
+      translate(locale, "markdownDimension"),
+      translate(locale, "markdownStatus"),
+      translate(locale, "reviewedPages"),
+      translate(locale, "suggestedAction"),
+    ],
     data.manualReview.map((cell) => [
       data.competitors.find((item) => item.id === cell.competitorId)?.name ??
-        "Competidor",
+        translate(locale, "competitorFallback"),
       displayDimension(cell.dimension, data.brief.dimensions),
-      statusLabels[cell.status],
+      statuses[cell.status],
       pageUrls(cell),
       cell.status === "no_encontrado"
-        ? "Buscar en otra página del sitio o validar con Comercial"
-        : "Revisar la cita en la fuente",
+        ? translate(locale, "searchAnotherPageOrSales")
+        : translate(locale, "reviewCitation"),
     ]),
   );
 }
 
 export async function buildResearchWorkbook(
   data: ResearchExportData,
+  locale: AppLocale = "es",
 ): Promise<Uint8Array> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Radar de competencia";
+  workbook.creator = translate(locale, "workbookCreator");
   workbook.created = new Date(data.insights.generatedAt);
   workbook.modified = new Date(data.insights.generatedAt);
 
-  addSummarySheet(workbook, data);
-  addComparativeSheet(workbook, data);
-  addInsightSheet(workbook, "Hallazgos", data.insights.findings, data);
-  addInsightSheet(workbook, "Brechas", data.insights.gaps, data);
-  addInsightSheet(workbook, "Oportunidades", data.insights.opportunities, data);
-  addValidationSheet(workbook, data);
-  addDetailSheet(workbook, data);
+  addSummarySheet(workbook, data, locale);
+  addComparativeSheet(workbook, data, locale);
+  addInsightSheet(
+    workbook,
+    translate(locale, "findingsTitle"),
+    data.insights.findings,
+    data,
+    locale,
+  );
+  addInsightSheet(
+    workbook,
+    translate(locale, "gapsTitle"),
+    data.insights.gaps,
+    data,
+    locale,
+  );
+  addInsightSheet(
+    workbook,
+    translate(locale, "opportunitiesTitle"),
+    data.insights.opportunities,
+    data,
+    locale,
+  );
+  addValidationSheet(workbook, data, locale);
+  addDetailSheet(workbook, data, locale);
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(buffer);
