@@ -147,8 +147,8 @@ const spanish = {
   delete: "Eliminar",
   addCompetitor: "Agregar competidor",
   saveCompetitors: "Guardar competidores",
-  processing: "Buscando páginas (hasta 1 análisis con IA)...",
-  mapAndPropose: "Buscar páginas (hasta 1 análisis con IA)",
+  processing: "Buscando páginas (hasta 2 análisis con IA)...",
+  mapAndPropose: "Buscar páginas (hasta 2 análisis con IA)",
   minimumCompetitors: "Agrega al menos 3 competidores para buscar sus páginas.",
   maximumCompetitors: "Elimina competidores hasta dejar un máximo de 4.",
   reviewSelection: "Páginas elegidas: {count} {pages}.",
@@ -168,6 +168,12 @@ const spanish = {
   fromCache: "ya leída",
   characters: "caracteres",
   shortPageAlert: "La página contiene poca información (menos de 500 caracteres).",
+  cookieWallAlert:
+    "La página parece mostrar un aviso de cookies en vez de contenido útil.",
+  disallowedPageUrl:
+    "No se leerán páginas de acceso, cuenta, legales o empleo.",
+  noEligiblePages:
+    "Se excluyeron {count} páginas de acceso, cuenta, legales o empleo; no quedaron páginas aptas.",
   extractionAndMatrix: "Comparación de competidores",
   evidenceByCompetitor: "Datos comparados por competidor y aspecto",
   extractionDescription:
@@ -195,13 +201,13 @@ const spanish = {
   insightsAndExport: "Hallazgos y exportación",
   answerFromMatrix: "Respuesta a tu pregunta",
   insightsDescription:
-    "Obtén una respuesta a tu pregunta, además de hallazgos, brechas y oportunidades basados en la comparación guardada. Generar o actualizar el resultado usa 1 análisis con IA.",
+    "Obtén una respuesta a tu pregunta, además de hallazgos, brechas y oportunidades basados en la comparación guardada. Puede requerir un análisis adicional si la respuesta queda incompleta.",
   staleInsights:
     "El plan o la comparación cambió desde que se generaron los hallazgos. Vuelve a analizarlos antes de exportar.",
   loadingInsights: "Cargando hallazgos...",
-  generating: "Generando hallazgos (1 análisis con IA)...",
-  regenerateInsights: "Generar hallazgos de nuevo (1 análisis con IA)",
-  confirmGenerateInsights: "Generar hallazgos (1 análisis con IA)",
+  generating: "Generando hallazgos (hasta 2 análisis con IA)...",
+  regenerateInsights: "Generar hallazgos de nuevo (hasta 2 análisis con IA)",
+  confirmGenerateInsights: "Generar hallazgos (hasta 2 análisis con IA)",
   exportMarkdown: "Descargar informe",
   exportCsvUtf8: "Descargar tabla (CSV)",
   generatingExcel: "Generando Excel...",
@@ -309,6 +315,12 @@ const spanish = {
   extracting: "Analizando...",
   matrixStatusSummary:
     "Encontrado: {found} · Parcial: {partial} · No encontrado: {notFound} · Evidencia no verificada: {unverified}",
+  validationCountSummary:
+    "Resultados válidos: {accepted} · Requieren revisión: {rejected}",
+  insightValidationSummary:
+    "Hallazgos guardados: {accepted} · Descartados para revisión: {rejected}",
+  pageDisallowedError:
+    "Esta página pertenece a una sección de acceso, cuenta, legales o empleo.",
   findingsTitle: "Hallazgos",
   gapsTitle: "Brechas",
   opportunitiesTitle: "Oportunidades",
@@ -528,8 +540,8 @@ const english: Record<keyof typeof spanish, string> = {
   delete: "Delete",
   addCompetitor: "Add competitor",
   saveCompetitors: "Save competitors",
-  processing: "Finding pages (up to 1 AI analysis)...",
-  mapAndPropose: "Search pages (up to 1 AI analysis)",
+  processing: "Finding pages (up to 2 AI analyses)...",
+  mapAndPropose: "Search pages (up to 2 AI analyses)",
   minimumCompetitors: "Add at least 3 competitors to find their pages.",
   maximumCompetitors: "Remove competitors until there are no more than 4.",
   reviewSelection: "Selected pages: {count} {pages}.",
@@ -549,6 +561,11 @@ const english: Record<keyof typeof spanish, string> = {
   fromCache: "read before",
   characters: "characters",
   shortPageAlert: "This page contains little information (fewer than 500 characters).",
+  cookieWallAlert: "The page appears to show a cookie notice instead of useful content.",
+  disallowedPageUrl:
+    "Login, account, legal, and employment pages will not be read.",
+  noEligiblePages:
+    "{count} login, account, legal, or employment pages were excluded; no eligible pages remain.",
   extractionAndMatrix: "Competitor comparison",
   evidenceByCompetitor: "Information compared by competitor and aspect",
   extractionDescription:
@@ -576,13 +593,13 @@ const english: Record<keyof typeof spanish, string> = {
   insightsAndExport: "Findings and export",
   answerFromMatrix: "Answer to your question",
   insightsDescription:
-    "Get an answer to your question, along with findings, gaps, and opportunities based on the saved comparison. Generating or updating results uses 1 AI analysis.",
+    "Get an answer to your question, along with findings, gaps, and opportunities based on the saved comparison. An extra analysis may be needed if the response is incomplete.",
   staleInsights:
     "The plan or comparison changed after the findings were generated. Analyze them again before exporting.",
   loadingInsights: "Loading findings...",
-  generating: "Generating findings (1 AI analysis)...",
-  regenerateInsights: "Generate findings again (1 AI analysis)",
-  confirmGenerateInsights: "Generate findings (1 AI analysis)",
+  generating: "Generating findings (up to 2 AI analyses)...",
+  regenerateInsights: "Generate findings again (up to 2 AI analyses)",
+  confirmGenerateInsights: "Generate findings (up to 2 AI analyses)",
   exportMarkdown: "Download report",
   exportCsvUtf8: "Download table (CSV)",
   generatingExcel: "Generating Excel...",
@@ -687,6 +704,12 @@ const english: Record<keyof typeof spanish, string> = {
   extracting: "Analyzing...",
   matrixStatusSummary:
     "Found: {found} · Partial: {partial} · Not found: {notFound} · Unverified evidence: {unverified}",
+  validationCountSummary:
+    "Valid results: {accepted} · Need review: {rejected}",
+  insightValidationSummary:
+    "Findings saved: {accepted} · Set aside for review: {rejected}",
+  pageDisallowedError:
+    "This page belongs to a login, account, legal, or employment section.",
   findingsTitle: "Findings",
   gapsTitle: "Gaps",
   opportunitiesTitle: "Opportunities",
@@ -856,6 +879,8 @@ export function translateServerMessage(
     "No se pudieron generar insights válidos. No se guardó ningún resultado.": "invalidInsights",
     "Completa la extracción de todas las celdas antes de generar insights.": "incompleteMatrix",
     "Confirma explícitamente la única llamada de generación a Claude.": "confirmGenerateInsights",
+    "Confirma explícitamente hasta dos análisis con IA.": "confirmGenerateInsights",
+    "Esta página pertenece a una sección de acceso, cuenta, legales o empleo.": "pageDisallowedError",
     "Aprueba el brief antes de consultar los insights.": "savedBriefBeforeInsights",
     "Aprueba el brief antes de exportar.": "savedBriefBeforeInsights",
     "El idioma de exportación no es válido.": "invalidExportLanguage",
@@ -872,6 +897,14 @@ export function translateServerMessage(
     "Guarda al menos una página leída para cada competidor antes de extraer:";
   if (message.startsWith(missingPagesPrefix)) {
     return `${translate(locale, "needPageForEveryCompetitor")} ${message.slice(missingPagesPrefix.length).trim()}`;
+  }
+  const excludedPages = message.match(
+    /^Se descartaron (\d+) URLs de acceso, cuenta, legales o empleo; no quedan páginas aptas\.$/,
+  );
+  if (excludedPages) {
+    return translate(locale, "noEligiblePages", {
+      count: excludedPages[1],
+    });
   }
   if (/(429|rate[\s_-]*limit|too many requests)/i.test(message)) {
     return translate(locale, "serviceRateLimited");

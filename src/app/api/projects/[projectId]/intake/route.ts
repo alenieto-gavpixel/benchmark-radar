@@ -142,10 +142,27 @@ export async function POST(
     return Response.json(IntakeResponseSchema.parse({ intake: session }));
   } catch (error) {
     if (error instanceof ClaudeConfigurationError) {
+      console.error("[claude:intake] unavailable", {
+        stop_reason: null,
+        input_tokens: null,
+        output_tokens: null,
+        parse_error: error.message,
+        validation_failures: [error.message],
+      });
       return Response.json({ error: error.message }, { status: 503 });
     }
 
-    console.error("No se pudo completar la entrevista con Claude.", error);
+    const rawMessage = error instanceof Error ? error.message : "Error inesperado.";
+    const message = process.env.ANTHROPIC_API_KEY
+      ? rawMessage.replaceAll(process.env.ANTHROPIC_API_KEY, "[redacted]")
+      : rawMessage;
+    console.error("[claude:intake] request failed", {
+      stop_reason: null,
+      input_tokens: null,
+      output_tokens: null,
+      parse_error: message,
+      validation_failures: [message],
+    });
     return Response.json(
       { error: "No se pudo completar la entrevista. Puedes volver a intentarlo." },
       { status: 502 },

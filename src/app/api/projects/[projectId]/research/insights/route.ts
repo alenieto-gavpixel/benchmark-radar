@@ -1,12 +1,9 @@
 import { z } from "zod";
 import {
   ClaudeInsightsSchema,
-  InsightItemSchema,
-  normalizeDimensionKey,
   ProjectInsightsResponseSchema,
 } from "@/lib/schemas";
 import {
-  type CellRecord,
   getInsights,
   getProject,
   saveInsights,
@@ -16,17 +13,21 @@ import {
   includesPartialEvidence,
 } from "@/server/research-dataset";
 import {
+  createResearchIdentityMap,
+  normalizeDimensionKey,
+  retryTruncatedOnce,
+  validateInsightResponse,
+} from "@/lib/research-validation";
+import {
   ClaudeConfigurationError,
   generateProjectInsights,
 } from "@/server/claude";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
-type InsightItem = z.infer<typeof InsightItemSchema>;
-type InsightCitation = { competitorId: string; dimension: string };
 
 const ConfirmInsightsRequestSchema = z.object({
   confirmed: z.literal(true),
-  expectedCalls: z.literal(1),
+  expectedCalls: z.literal(2),
 });
 
 function publicError(error: unknown, secret: string | undefined): string {
@@ -34,76 +35,41 @@ function publicError(error: unknown, secret: string | undefined): string {
   return (secret ? message.replaceAll(secret, "[redacted]") : message).slice(0, 300);
 }
 
-function canonicalizeCitations(
-  citations: InsightCitation[],
-  competitors: Array<{ id: string; name: string }>,
-  cells: CellRecord[],
-): InsightCitation[] {
-  const competitorIds = new Set(competitors.map((competitor) => competitor.id));
-  const canonicalCells = new Map(
-    cells.map((cell) => [
-      `${cell.competitorId}\n${normalizeDimensionKey(cell.dimension)}`,
-      cell,
-    ]),
+function mergePartialResponses(
+  responses: Array<{
+    raw: Record<string, unknown> | null;
+    parseError: string | null;
+  }>,
+): { raw: Record<string, unknown> | null; parseError: string | null } {
+  const merged: Record<string, unknown> = {};
+  const errors = responses.flatMap((response) =>
+    response.parseError ? [response.parseError] : [],
   );
-  const canonicalByKey = new Map<
-    string,
-    { competitorId: string; dimension: string }
-  >();
-
-  for (const citation of citations) {
-    if (!competitorIds.has(citation.competitorId)) {
-      throw new Error("Claude citó un competidor que no pertenece al proyecto.");
-    }
-    const key = `${citation.competitorId}\n${normalizeDimensionKey(citation.dimension)}`;
-    const cell = canonicalCells.get(key);
-    if (!cell) {
-      throw new Error("Claude citó una celda que no existe en la matriz guardada.");
-    }
-    canonicalByKey.set(key, {
-      competitorId: cell.competitorId,
-      dimension: cell.dimension,
+  const arrayFields = ["findings", "gaps", "opportunities"] as const;
+  for (const field of arrayFields) {
+    const items = responses.flatMap((response) => {
+      const value = response.raw?.[field];
+      return Array.isArray(value) ? value : [];
     });
+    const unique = new Map<string, unknown>();
+    for (const item of items) {
+      unique.set(JSON.stringify(item), item);
+    }
+    if (items.length > 0) {
+      merged[field] = [...unique.values()];
+    }
   }
-
-  return [...canonicalByKey.values()];
-}
-
-function canonicalizeInsightItem(
-  item: InsightItem,
-  competitors: Array<{ id: string; name: string }>,
-  cells: CellRecord[],
-): InsightItem {
+  const answerability = [...responses]
+    .reverse()
+    .find((response) => response.raw?.answerability !== undefined)
+    ?.raw?.answerability;
+  if (answerability !== undefined) {
+    merged.answerability = answerability;
+  }
   return {
-    ...item,
-    citations: canonicalizeCitations(item.citations, competitors, cells),
+    raw: Object.keys(merged).length > 0 ? merged : null,
+    parseError: errors.length > 0 ? errors.join(" | ") : null,
   };
-}
-
-function canonicalizeInsights(
-  insights: z.infer<typeof ClaudeInsightsSchema>,
-  competitors: Array<{ id: string; name: string }>,
-  cells: CellRecord[],
-): z.infer<typeof ClaudeInsightsSchema> {
-  return ClaudeInsightsSchema.parse({
-    answerability: {
-      ...insights.answerability,
-      citations: canonicalizeCitations(
-        insights.answerability.citations,
-        competitors,
-        cells,
-      ),
-    },
-    findings: insights.findings.map((item) =>
-      canonicalizeInsightItem(item, competitors, cells),
-    ),
-    gaps: insights.gaps.map((item) =>
-      canonicalizeInsightItem(item, competitors, cells),
-    ),
-    opportunities: insights.opportunities.map((item) =>
-      canonicalizeInsightItem(item, competitors, cells),
-    ),
-  });
 }
 
 function responseForProject(projectId: string): Response {
@@ -160,6 +126,7 @@ function responseForProject(projectId: string): Response {
   return Response.json(
     ProjectInsightsResponseSchema.parse({
       insights,
+      validation: saved && !isStale ? saved.validation : null,
       manualReview,
       stale: isStale,
     }),
@@ -191,7 +158,7 @@ export async function POST(
   );
   if (!confirmation.success) {
     return Response.json(
-      { error: "Confirma explícitamente la única llamada de generación a Claude." },
+      { error: "Confirma explícitamente hasta dos análisis con IA." },
       { status: 400 },
     );
   }
@@ -233,35 +200,89 @@ export async function POST(
   }
 
   try {
-    const generated = await generateProjectInsights({
-      brief: dataset.brief,
-      language: dataset.language,
+    const identities = createResearchIdentityMap({
+      dimensions: dataset.brief.dimensions,
       competitors: dataset.competitors.map(({ id, name }) => ({ id, name })),
-      cells: dataset.researchCells.map((cell) => ({
-        competitorId: cell.competitorId,
-        dimension: cell.dimension,
-        value: cell.value,
-        evidence: cell.evidence,
-        status: cell.status,
-        sourceUrl: cell.sourceUrl,
-      })),
     });
-    const insights = canonicalizeInsights(
-      generated,
-      dataset.competitors.map(({ id, name }) => ({ id, name })),
-      dataset.researchCells,
-    );
+    const insightRequest = (retry: boolean) =>
+      generateProjectInsights({
+        brief: dataset.brief,
+        language: dataset.language,
+        competitors: dataset.competitors.map(({ id, name }) => ({ id, name })),
+        cells: dataset.researchCells.map((cell) => ({
+          competitorId: cell.competitorId,
+          dimension: cell.dimension,
+          value: cell.value,
+          evidence: cell.evidence,
+          status: cell.status,
+          sourceUrl: cell.sourceUrl,
+        })),
+        retry,
+      });
+    const retried = await retryTruncatedOnce(insightRequest);
+    const attempts = retried.attempts;
+    const retryError = retried.retryError
+      ? publicError(retried.retryError, process.env.ANTHROPIC_API_KEY)
+      : null;
+    if (retryError) {
+      console.error("[claude:insights-retry-failed]", {
+        stop_reason: null,
+        input_tokens: null,
+        output_tokens: null,
+        parse_error: retryError,
+        validation_failures: [retryError],
+      });
+    }
+    const retryResolvedTruncation =
+      attempts.length > 1 &&
+      attempts[1].stopReason !== "max_tokens" &&
+      !attempts[1].parseError;
+    const merged = mergePartialResponses(attempts);
+    const validated = validateInsightResponse({
+      raw: merged.raw,
+      identities,
+      cells: dataset.researchCells,
+      language: dataset.language,
+      parseError:
+        retryError ??
+        (retryResolvedTruncation ? null : merged.parseError),
+    });
+    const insights = ClaudeInsightsSchema.parse(validated.insights);
+    console.info("[research-insights:validation]", {
+      accepted_count: validated.validation.accepted,
+      rejected_count: validated.validation.rejected,
+      validation_failures: validated.validation.issues.map(
+        (issue) => `${issue.section}: ${issue.reason}`,
+      ),
+    });
     const generatedAt = new Date().toISOString();
-    saveInsights(projectId, insights, dataset.inputHash, generatedAt);
+    saveInsights(
+      projectId,
+      insights,
+      validated.validation,
+      dataset.inputHash,
+      generatedAt,
+    );
     return responseForProject(projectId);
   } catch (error) {
     if (error instanceof ClaudeConfigurationError) {
+      console.error("[claude:insights] unavailable", {
+        stop_reason: null,
+        input_tokens: null,
+        output_tokens: null,
+        parse_error: error.message,
+        validation_failures: [error.message],
+      });
       return Response.json({ error: error.message }, { status: 503 });
     }
-    console.error(
-      "No se pudieron generar los insights del proyecto.",
-      publicError(error, process.env.ANTHROPIC_API_KEY),
-    );
+    const message = publicError(error, process.env.ANTHROPIC_API_KEY);
+    console.error("[claude:insights] request failed", {
+      stop_reason: null,
+      input_tokens: null,
+      output_tokens: null,
+      parse_error: message,
+      validation_failures: [message],
+    });
     return Response.json(
       { error: "No se pudieron generar insights válidos. No se guardó ningún resultado." },
       { status: 502 },

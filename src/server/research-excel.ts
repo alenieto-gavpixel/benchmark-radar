@@ -3,9 +3,13 @@ import {
   matrixSourceUrl,
   type ResearchExportData,
 } from "@/lib/research-export";
-import { normalizeDimensionKey, type MatrixCellSchema } from "@/lib/schemas";
+import { type MatrixCellSchema } from "@/lib/schemas";
 import type { AppLocale } from "@/lib/language";
 import { translate } from "@/i18n/messages";
+import {
+  normalizeDimensionKey,
+  resolveExportDimension,
+} from "@/lib/research-validation";
 import type { z } from "zod";
 
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
@@ -72,12 +76,7 @@ function pageUrls(cell: MatrixCell): string {
 }
 
 function canonicalDimension(name: string, dimensions: string[]): string {
-  return (
-    dimensions.find(
-      (dimension) =>
-        normalizeDimensionKey(dimension) === normalizeDimensionKey(name),
-    ) ?? name
-  );
+  return resolveExportDimension(name, dimensions);
 }
 
 function displayDimension(name: string, dimensions: string[]): string {

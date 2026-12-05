@@ -2,9 +2,13 @@ import Firecrawl from "@mendable/firecrawl-js";
 import {
   ScrapeResearchRequestSchema,
   ScrapeResearchResponseSchema,
-  normalizeDimensionKey,
   type Competitor,
 } from "@/lib/schemas";
+import {
+  disallowedPageReason,
+  inspectPageQuality,
+  normalizeDimensionKey,
+} from "@/lib/research-validation";
 import {
   getBrief,
   getCachedPage,
@@ -171,6 +175,7 @@ export async function POST(
     competitorId: string;
     url: string;
     dimensions: string[];
+    blockedReason: string | null;
   }> = [];
   const seenPages = new Set<string>();
 
@@ -240,6 +245,7 @@ export async function POST(
       competitorId: page.competitorId,
       url: normalizedUrl,
       dimensions: [...dimensions],
+      blockedReason: disallowedPageReason({ url: normalizedUrl }),
     });
   }
 
@@ -251,20 +257,58 @@ export async function POST(
   for (const page of normalizedPages) {
     let characterCount = 0;
     let fetchedAt: string | null = null;
+    if (page.blockedReason) {
+      const error = "Esta página pertenece a una sección de acceso, cuenta, legales o empleo.";
+      console.warn("[firecrawl:scrape-quality]", {
+        competitorId: page.competitorId,
+        url: page.url,
+        stop_reason: null,
+        input_tokens: null,
+        output_tokens: null,
+        validation_failures: [page.blockedReason],
+      });
+      results.push({
+        competitorId: page.competitorId,
+        url: page.url,
+        status: "ERROR" as const,
+        cached: false,
+        characterCount: 0,
+        shortContent: false,
+        cookieWall: false,
+        fetchedAt: null,
+        error,
+      });
+      continue;
+    }
     try {
       const cachedPage = getCachedPage(page.competitorId, page.url);
       if (cachedPage && !parsed.data.refresh) {
         saveCachedPage({ ...cachedPage, dimensions: page.dimensions });
-        characterCount = Array.from(cachedPage.markdown).length;
+        const quality = inspectPageQuality(cachedPage.markdown);
+        characterCount = quality.characterCount;
         results.push({
           competitorId: page.competitorId,
           url: page.url,
           status: "OK" as const,
           cached: true,
           characterCount,
-          shortContent: characterCount < 500,
+          shortContent: quality.shortContent,
+          cookieWall: quality.cookieWall,
           fetchedAt: cachedPage.fetchedAt,
           error: null,
+        });
+        console.info("[firecrawl:scrape]", {
+          competitorId: page.competitorId,
+          url: page.url,
+          cached: true,
+          status: "OK",
+          character_count: characterCount,
+          short_content: quality.shortContent,
+          cookie_wall: quality.cookieWall,
+          stop_reason: null,
+          input_tokens: null,
+          output_tokens: null,
+          validation_failures: [],
         });
         continue;
       }
@@ -282,7 +326,8 @@ export async function POST(
       }
 
       fetchedAt = new Date().toISOString();
-      characterCount = Array.from(document.markdown).length;
+      const quality = inspectPageQuality(document.markdown);
+      characterCount = quality.characterCount;
       saveCachedPage({
         competitorId: page.competitorId,
         url: page.url,
@@ -296,13 +341,38 @@ export async function POST(
         status: "OK" as const,
         cached: false,
         characterCount,
-        shortContent: characterCount < 500,
+        shortContent: quality.shortContent,
+        cookieWall: quality.cookieWall,
         fetchedAt,
         error: null,
       });
+      console.info("[firecrawl:scrape]", {
+        competitorId: page.competitorId,
+        url: page.url,
+        cached: false,
+        status: "OK",
+        character_count: characterCount,
+        short_content: quality.shortContent,
+        cookie_wall: quality.cookieWall,
+        stop_reason: null,
+        input_tokens: null,
+        output_tokens: null,
+        validation_failures: [],
+      });
     } catch (error) {
       const message = publicError(error, apiKey);
-      console.error(`No se pudo leer ${page.url}.`, message);
+      console.error("[firecrawl:scrape]", {
+        competitorId: page.competitorId,
+        url: page.url,
+        cached: false,
+        status: "ERROR",
+        character_count: characterCount,
+        stop_reason: null,
+        input_tokens: null,
+        output_tokens: null,
+        error: message,
+        validation_failures: [message],
+      });
       results.push({
         competitorId: page.competitorId,
         url: page.url,
@@ -310,6 +380,7 @@ export async function POST(
         cached: false,
         characterCount,
         shortContent: characterCount < 500,
+        cookieWall: false,
         fetchedAt,
         error: message,
       });

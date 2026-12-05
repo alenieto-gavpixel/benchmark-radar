@@ -11,10 +11,15 @@ Requisitos:
 ```powershell
 Copy-Item .env.example .env.local
 npm install
+npm test
+npm run lint
+npm run build
 npm run dev
 ```
 
 Abre http://localhost:3000.
+`npm test` ejecuta pruebas locales con respuestas simuladas; no llama a Claude
+ni a Firecrawl.
 
 La interfaz permite cambiar entre español e inglés desde el selector superior;
 la elección se conserva en una cookie. El idioma de la investigación se elige
@@ -68,6 +73,8 @@ por página, los caracteres obtenidos y alerta cuando hay menos de 500. Los
 markdown y sus fechas, dimensiones y URLs se guardan en SQLite. Una página
 guardada se reutiliza sin llamar a Firecrawl; el botón **Refrescar selección**
 fuerza una nueva lectura.
+Se excluyen rutas de acceso, cuenta, legales y empleo. Después de leer, se avisa
+si una página tiene poco contenido o parece ser un muro de cookies.
 
 El mapeo y el scrape usan `FIRECRAWL_API_KEY`; las propuestas usan
 `ANTHROPIC_API_KEY` y `ANTHROPIC_MODEL`. Estas llamadas ocurren solo en rutas del
@@ -75,18 +82,21 @@ servidor.
 
 ## Parte 3: extracción y matriz
 
-La extracción usa únicamente el cuerpo de los markdown guardados, excluyendo el
-título inicial y los metadatos. Antes de ejecutarla, la interfaz muestra las
-llamadas iniciales y avisa que la división por límite de salida o los reintentos
-de dimensiones faltantes pueden añadir llamadas. El servidor solicita hasta
-8.000 tokens de salida; si Claude responde `max_tokens`, divide las dimensiones
-en grupos y registra `stop_reason`, tokens de entrada y tokens de salida de cada
-llamada en el log del servidor, junto con errores al interpretar el JSON.
-Compara dimensiones sin distinguir mayúsculas, tildes o espacios repetidos.
-Exige todos los aspectos del plan y reintenta una sola vez únicamente los
-faltantes. Si aún no llegan, la celda queda marcada como evidencia no verificada
-con el motivo. También se puede extraer o re-extraer un único competidor; esa
-acción solo reemplaza sus celdas.
+Los prompts de selección, extracción y hallazgos usan identificadores estables
+para competidores y aspectos. El servidor traduce esos identificadores a nombres
+canónicos antes de guardar o mostrar los resultados; también reconoce respuestas
+antiguas con diferencias de mayúsculas, tildes o espacios.
+
+La extracción usa únicamente el cuerpo de las páginas guardadas, excluyendo el
+título inicial y los metadatos. Si una respuesta se corta por longitud, se
+reintenta una vez. Los resultados válidos se guardan aunque otras celdas falten o
+no pasen la validación; estas se conservan con su motivo y se cuentan para
+revisión. También se puede extraer o re-extraer un único competidor; esa acción
+solo reemplaza sus celdas.
+
+El servidor registra en sus logs `stop_reason`, tokens, errores de parseo y
+validaciones fallidas por paso. No registra claves de servicio ni contenido
+completo de las páginas.
 
 Los resultados se guardan en SQLite y se vuelven a cargar al abrir el proyecto;
 solo las acciones **Re-extraer** vuelven a llamar a Claude.
@@ -102,13 +112,14 @@ páginas revisadas.
 ## Parte 4: hallazgos y exportación
 
 La sección de hallazgos analiza la pregunta de investigación y la matriz guardada.
-Antes de generar, la interfaz indica que se hará 1 análisis con IA y solicita
-confirmación; técnicamente, se envía una solicitud a Claude. Cada hallazgo, brecha y oportunidad debe citar celdas por
-competidor y dimensión; el servidor valida esas referencias contra la matriz.
-Las citas a celdas **Parcial** se señalan explícitamente. Si la evidencia no
-alcanza para responder la pregunta, el resultado lo indica en vez de forzar una
-conclusión. La lista para validación manual se deriva de las celdas **No
-encontrado** y **Evidencia no verificada**.
+Antes de generar, la interfaz informa que puede requerir hasta 2 análisis con IA.
+Los hallazgos, brechas y oportunidades citan celdas por sus identificadores; el
+servidor valida las referencias contra la matriz y muestra los nombres.
+Las citas a celdas **Parcial** se señalan explícitamente. Una celda **No
+encontrado** solo puede respaldar que el dato no aparece en las páginas
+revisadas; no que el competidor carezca de esa capacidad. Si parte de la
+respuesta no pasa la validación, se guardan los elementos válidos y los demás
+quedan listados con su motivo y conteo.
 
 Los hallazgos se guardan en SQLite y se reutilizan al recargar. Si cambia el plan
 o la matriz, se marca el resultado como desactualizado y se requiere una nueva

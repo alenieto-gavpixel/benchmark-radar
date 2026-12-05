@@ -213,9 +213,14 @@ export const ResearchPageSchema = z.object({
   dimensions: z.array(z.string().trim().min(1).max(120)).min(1).max(20),
 });
 
+export const ClaudePageProposalSchema = z.object({
+  url: z.string().url().max(2000),
+  dimensionIds: z.array(z.string().trim().min(1).max(80)).min(1).max(20),
+});
+
 export const ClaudeCompetitorPagesSchema = z.object({
-  competitorId: z.string().uuid(),
-  pages: z.array(ResearchPageSchema).max(5),
+  competitorId: z.string().trim().min(1).max(200),
+  pages: z.array(z.unknown()).max(50),
 });
 
 export const ClaudePageProposalsSchema = z.object({
@@ -260,6 +265,7 @@ export const ScrapePageResultSchema = z.object({
   cached: z.boolean(),
   characterCount: z.number().int().nonnegative(),
   shortContent: z.boolean(),
+  cookieWall: z.boolean(),
   fetchedAt: z.string().datetime().nullable(),
   error: z.string().nullable(),
 });
@@ -269,7 +275,7 @@ export const ScrapeResearchResponseSchema = z.object({
 });
 
 export const ClaudeExtractionCellSchema = z.object({
-  dimension: z.string().trim().min(1).max(120),
+  dimensionId: z.string().trim().min(1).max(80),
   value: z.string().trim().max(5000),
   sourceUrl: z.string().trim().max(2000).nullable(),
   evidence: z.string().trim().max(20_000).nullable(),
@@ -280,36 +286,38 @@ export const ClaudeExtractionResponseSchema = z.object({
   cells: z.array(ClaudeExtractionCellSchema).max(20),
 });
 
-export function createClaudeExtractionCoverageSchema(dimensions: string[]) {
+export function createClaudeExtractionCoverageSchema(
+  dimensions: Array<{ id: string; name: string }>,
+) {
   const expectedDimensions = new Set(
-    dimensions.map(normalizeDimensionKey),
+    dimensions.map((dimension) => dimension.id),
   );
   return ClaudeExtractionResponseSchema.superRefine(({ cells }, context) => {
     const counts = new Map<string, number>();
     for (const cell of cells) {
-      const dimension = normalizeDimensionKey(cell.dimension);
+      const dimension = cell.dimensionId;
       counts.set(dimension, (counts.get(dimension) ?? 0) + 1);
       if (!expectedDimensions.has(dimension)) {
         context.addIssue({
           code: "custom",
-          message: `La dimensión "${cell.dimension}" no fue solicitada.`,
+          message: `El identificador "${cell.dimensionId}" no fue solicitado.`,
           path: ["cells"],
         });
       }
     }
 
     for (const dimension of dimensions) {
-      const count = counts.get(normalizeDimensionKey(dimension)) ?? 0;
+      const count = counts.get(dimension.id) ?? 0;
       if (count === 0) {
         context.addIssue({
           code: "custom",
-          message: `Falta la dimensión "${dimension}".`,
+          message: `Falta el identificador "${dimension.id}".`,
           path: ["cells"],
         });
       } else if (count > 1) {
         context.addIssue({
           code: "custom",
-          message: `La dimensión "${dimension}" aparece más de una vez.`,
+          message: `El identificador "${dimension.id}" aparece más de una vez.`,
           path: ["cells"],
         });
       }
@@ -359,15 +367,50 @@ export const ClaudeInsightsSchema = z.object({
   answerability: z.object({
     status: z.enum(["sufficient", "insufficient"]),
     explanation: z.string().trim().min(1).max(2000),
-    citations: z.array(InsightCitationSchema).min(1).max(20),
+    citations: z.array(InsightCitationSchema).max(20),
   }),
   findings: z.array(InsightItemSchema).max(20),
   gaps: z.array(InsightItemSchema).max(20),
   opportunities: z.array(InsightItemSchema).max(20),
 });
 
+export const ClaudeInsightCitationSchema = z.object({
+  competitorId: z.string().trim().min(1).max(200),
+  dimensionId: z.string().trim().min(1).max(80),
+});
+
+export const ClaudeInsightItemSchema = z.object({
+  text: z.string().trim().min(1).max(2000),
+  citations: z.array(ClaudeInsightCitationSchema).min(1).max(20),
+});
+
+export const ClaudeInsightsModelSchema = z.object({
+  answerability: z.unknown(),
+  findings: z.array(z.unknown()).max(50),
+  gaps: z.array(z.unknown()).max(50),
+  opportunities: z.array(z.unknown()).max(50),
+});
+
 const InsightItemDisplaySchema = InsightItemSchema.extend({
   includesPartialEvidence: z.boolean(),
+});
+
+export const RejectedInsightSchema = z.object({
+  section: z.enum([
+    "answerability",
+    "finding",
+    "gap",
+    "opportunity",
+    "response",
+  ]),
+  text: z.string().max(2000),
+  reason: z.string().min(1).max(500),
+});
+
+export const InsightsValidationSummarySchema = z.object({
+  accepted: z.number().int().nonnegative(),
+  rejected: z.number().int().nonnegative(),
+  issues: z.array(RejectedInsightSchema),
 });
 
 export const ProjectInsightsResponseSchema = z.object({
@@ -385,6 +428,7 @@ export const ProjectInsightsResponseSchema = z.object({
       generatedAt: z.string().datetime(),
     })
     .nullable(),
+  validation: InsightsValidationSummarySchema.nullable(),
   manualReview: z.array(MatrixCellSchema),
   stale: z.boolean(),
 });

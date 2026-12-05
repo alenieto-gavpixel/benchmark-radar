@@ -17,6 +17,7 @@ import {
   normalizePublicWebUrl,
   resolvePublicWebsite,
 } from "@/server/urls";
+import { filterEligiblePages } from "@/lib/research-validation";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
 
@@ -114,7 +115,25 @@ export async function POST(
           }
         }
 
+        const quality = filterEligiblePages([...pages.values()]);
+        if (quality.rejected.length > 0) {
+          console.info("[firecrawl:map-quality]", {
+            competitorId: competitor.id,
+            rejected_count: quality.rejected.length,
+            validation_failures: quality.rejected.map(
+              ({ page, reason }) => `${page.url}: ${reason}`,
+            ),
+          });
+        }
+        pages.clear();
+        for (const page of quality.accepted) {
+          pages.set(page.url, page);
+        }
+
         if (pages.size === 0) {
+          const qualityError = quality.rejected.length > 0
+            ? `Se descartaron ${quality.rejected.length} URLs de acceso, cuenta, legales o empleo; no quedan páginas aptas.`
+            : null;
           const baseDomains = [
             ...new Set(
               [website.hostname, canonicalWebsite.hostname].map((host) =>
@@ -123,11 +142,12 @@ export async function POST(
             ),
           ];
           const domainLabel = baseDomains.join(" y ");
-          const error = result.links.length === 0
+          const error = qualityError ??
+            (result.links.length === 0
             ? "Firecrawl no devolvió URLs para este sitio."
             : rejectedAsInvalid === 0
               ? `Firecrawl devolvió ${result.links.length} URLs, pero ninguna pertenece a ${domainLabel} o sus subdominios; se descartaron por dominio.`
-              : `Firecrawl devolvió ${result.links.length} URLs, pero ninguna pasó el filtro HTTP(S) de ${domainLabel} o sus subdominios (${rejectedByDomain} fuera del dominio y ${rejectedAsInvalid} inválidas).`;
+              : `Firecrawl devolvió ${result.links.length} URLs, pero ninguna pasó el filtro HTTP(S) de ${domainLabel} o sus subdominios (${rejectedByDomain} fuera del dominio y ${rejectedAsInvalid} inválidas).`);
           return {
             competitor,
             canonicalWebsite,
@@ -161,6 +181,18 @@ export async function POST(
       }
     }),
   );
+  console.info("[firecrawl:map]", {
+    competitors: mapped.map((item) => ({
+      competitorId: item.competitor.id,
+      stop_reason: null,
+      input_tokens: null,
+      output_tokens: null,
+      received_count: item.mapUrlCount,
+      accepted_count: item.acceptedUrlCount,
+      error: item.error,
+      validation_failures: item.error ? [item.error] : [],
+    })),
+  });
 
   const readyForClaude = mapped.filter((item) => item.urls.length > 0);
   if (readyForClaude.length === 0) {
@@ -189,7 +221,10 @@ export async function POST(
       })),
     );
     const proposalsByCompetitor = new Map(
-      proposals.map((proposal) => [proposal.competitorId, proposal.pages]),
+      proposals.map((proposal) => [
+        proposal.competitorId,
+        { pages: proposal.pages, issues: proposal.issues },
+      ]),
     );
 
     return Response.json(
@@ -199,20 +234,34 @@ export async function POST(
           canonicalWebsite: item.canonicalWebsite.toString(),
           mapUrlCount: item.mapUrlCount,
           acceptedUrlCount: item.acceptedUrlCount,
-          pages: proposalsByCompetitor.get(item.competitor.id) ?? [],
-          error: item.error,
+          pages: proposalsByCompetitor.get(item.competitor.id)?.pages ?? [],
+          error:
+            item.error ??
+            (proposalsByCompetitor.get(item.competitor.id)?.issues.join(" ") ||
+              null),
         })),
       }),
     );
   } catch (error) {
     if (error instanceof ClaudeConfigurationError) {
+      console.error("[claude:page-proposals] unavailable", {
+        stop_reason: null,
+        input_tokens: null,
+        output_tokens: null,
+        parse_error: error.message,
+        validation_failures: [error.message],
+      });
       return Response.json({ error: error.message }, { status: 503 });
     }
 
-    console.error(
-      "No se pudieron proponer páginas con Claude.",
-      publicError(error, process.env.ANTHROPIC_API_KEY),
-    );
+    const message = publicError(error, process.env.ANTHROPIC_API_KEY);
+    console.error("[claude:page-proposals] request failed", {
+      stop_reason: null,
+      input_tokens: null,
+      output_tokens: null,
+      parse_error: message,
+      validation_failures: [message],
+    });
     return Response.json(
       { error: "No se pudieron proponer páginas. Revisa la configuración e inténtalo de nuevo." },
       { status: 502 },

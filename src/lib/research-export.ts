@@ -6,6 +6,7 @@ import {
 } from "@/lib/schemas";
 import type { AppLocale } from "@/lib/language";
 import { translate, type MessageKey } from "@/i18n/messages";
+import { resolveMatrixCitation } from "@/lib/research-validation";
 
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
 type ProjectInsights = NonNullable<
@@ -76,11 +77,7 @@ function formatCitation(
   const competitor = data.competitors.find(
     (item) => item.id === citation.competitorId,
   );
-  const cell = data.cells.find(
-    (item) =>
-      item.competitorId === citation.competitorId &&
-      item.dimension === citation.dimension,
-  );
+  const cell = resolveMatrixCitation(citation, data.cells);
   return {
     label: `${competitor?.name ?? translate(locale, "competitorFallback")} — ${citation.dimension}${
       cell ? ` (${statusLabels(locale)[cell.status]})` : ""

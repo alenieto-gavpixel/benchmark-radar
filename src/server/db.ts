@@ -8,6 +8,7 @@ import {
   CellStatusSchema,
   ClaudeInsightsSchema,
   CompetitorSchema,
+  InsightsValidationSummarySchema,
   IntakeSessionSchema,
   ProjectListItemSchema,
   ProjectSchema,
@@ -94,6 +95,7 @@ database.exec(`
     gaps TEXT NOT NULL,
     opportunities TEXT NOT NULL,
     answerability TEXT NOT NULL DEFAULT '{}',
+    validation TEXT NOT NULL DEFAULT '{}',
     inputHash TEXT NOT NULL DEFAULT '',
     generatedAt TEXT NOT NULL DEFAULT ''
   );
@@ -120,6 +122,9 @@ if (!insightsColumns.some((column) => column.name === "inputHash")) {
 }
 if (!insightsColumns.some((column) => column.name === "generatedAt")) {
   database.exec("ALTER TABLE Insights ADD COLUMN generatedAt TEXT NOT NULL DEFAULT ''");
+}
+if (!insightsColumns.some((column) => column.name === "validation")) {
+  database.exec("ALTER TABLE Insights ADD COLUMN validation TEXT NOT NULL DEFAULT '{}'");
 }
 
 const cellColumns = database.pragma("table_info(Cell)") as Array<{
@@ -362,6 +367,7 @@ export type CellRecord = {
 type CellDatabaseRow = Omit<CellRecord, "status"> & { status: string };
 
 export type SavedInsights = ClaudeInsights & {
+  validation: z.infer<typeof InsightsValidationSummarySchema>;
   inputHash: string;
   generatedAt: string;
 };
@@ -371,6 +377,7 @@ type InsightsDatabaseRow = {
   gaps: string;
   opportunities: string;
   answerability: string;
+  validation: string;
   inputHash: string;
   generatedAt: string;
 };
@@ -639,7 +646,7 @@ export function saveCells(cells: CellRecord[]): void {
 export function getInsights(projectId: string): SavedInsights | null {
   const row = database
     .prepare(
-      `SELECT findings, gaps, opportunities, answerability, inputHash, generatedAt
+      `SELECT findings, gaps, opportunities, answerability, validation, inputHash, generatedAt
       FROM Insights WHERE projectId = ?`,
     )
     .get(projectId) as InsightsDatabaseRow | undefined;
@@ -654,9 +661,18 @@ export function getInsights(projectId: string): SavedInsights | null {
     opportunities: JSON.parse(row.opportunities),
     answerability: JSON.parse(row.answerability),
   });
+  const validation =
+    row.validation === "{}"
+      ? InsightsValidationSummarySchema.parse({
+          accepted: 0,
+          rejected: 0,
+          issues: [],
+        })
+      : InsightsValidationSummarySchema.parse(JSON.parse(row.validation));
 
   return {
     ...insights,
+    validation,
     inputHash: row.inputHash,
     generatedAt: row.generatedAt,
   };
@@ -665,19 +681,21 @@ export function getInsights(projectId: string): SavedInsights | null {
 export function saveInsights(
   projectId: string,
   insights: ClaudeInsights,
+  validation: z.infer<typeof InsightsValidationSummarySchema>,
   inputHash: string,
   generatedAt: string,
 ): void {
   database
     .prepare(
       `INSERT INTO Insights (
-        projectId, findings, gaps, opportunities, answerability, inputHash, generatedAt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        projectId, findings, gaps, opportunities, answerability, validation, inputHash, generatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(projectId) DO UPDATE SET
         findings = excluded.findings,
         gaps = excluded.gaps,
         opportunities = excluded.opportunities,
         answerability = excluded.answerability,
+        validation = excluded.validation,
         inputHash = excluded.inputHash,
         generatedAt = excluded.generatedAt`,
     )
@@ -687,6 +705,7 @@ export function saveInsights(
       JSON.stringify(insights.gaps),
       JSON.stringify(insights.opportunities),
       JSON.stringify(insights.answerability),
+      JSON.stringify(validation),
       inputHash,
       generatedAt,
     );

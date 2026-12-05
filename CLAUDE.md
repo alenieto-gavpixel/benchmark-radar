@@ -115,6 +115,7 @@ Para probar la app de punta a punta se usa un producto real, ingresado como resp
 ## Cómo trabajar en este repo
 - Empezar siempre en **modo plan**: proponer el plan y esperar aprobación antes de escribir código.
 - Nunca ejecutar llamadas reales a Firecrawl o Claude (map, scrape, propuestas, extracción) sin permiso explícito del usuario, porque gastan créditos. Para verificar, usar lint, build y pruebas sin red.
+- Cada bug corregido debe incluir una prueba automática que lo cubra.
 - Hacer commits pequeños por paso del flujo.
 - Mantener un README con setup local, variables de entorno y pasos de deploy en EasyPanel.
 - Antes de construir, probar Firecrawl a mano con los sitios del caso de prueba solo después de obtener permiso explícito del usuario.

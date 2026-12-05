@@ -1,12 +1,16 @@
 import { z } from "zod";
 import {
-  CellStatusSchema,
-  ClaudeExtractionResponseSchema,
-  createClaudeExtractionCoverageSchema,
+  ClaudeExtractionCellSchema,
   MatrixResponseSchema,
   MatrixCellSchema,
-  normalizeDimensionKey,
 } from "@/lib/schemas";
+import {
+  competitorIdentifier,
+  createResearchIdentityMap,
+  filterEligiblePages,
+  resolveDimensionIdentity,
+  validateExtractionCells,
+} from "@/lib/research-validation";
 import {
   type CellRecord,
   getBrief,
@@ -25,11 +29,8 @@ import {
   getResearchLanguage,
   researchLanguagePromptName,
 } from "@/lib/language";
-import { markdownBodyForEvidence } from "@/server/markdown";
-import { normalizeUrlForComparison } from "@/server/urls";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
-type ModelCell = z.infer<typeof ClaudeExtractionResponseSchema>["cells"][number];
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
 
 const ConfirmExtractionRequestSchema = z.object({
@@ -49,52 +50,17 @@ function approvedBrief(projectId: string) {
   return session?.status === "approved" ? brief : null;
 }
 
-function normalizedText(text: string): string {
-  return text
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/^\s{0,3}(?:[-+*]|\d+\.)\s+/gm, "")
-    .replace(/(?:\*\*|__|~~|`{1,3})/g, "")
-    .replace(/(^|[\s([{"'])[_*]+(?=\S)/g, "$1")
-    .replace(/(?<=\S)[_*]+(?=$|[\s)\]},.!?;:'"])/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-}
-
-function latestReadDate(
-  pages: Array<{ fetchedAt: string }>,
-): string {
-  return pages.reduce(
-    (latest, page) => (page.fetchedAt > latest ? page.fetchedAt : latest),
-    pages[0].fetchedAt,
-  );
-}
-
-function missingDimensions(dimensions: string[], cells: ModelCell[]): string[] {
-  const returnedDimensions = new Set(
-    cells.map((cell) => normalizeDimensionKey(cell.dimension)),
-  );
-  return dimensions.filter(
-    (dimension) => !returnedDimensions.has(normalizeDimensionKey(dimension)),
-  );
-}
-
 async function extractDimensionBatch(input: {
   competitorId: string;
-  dimensions: string[];
+  promptCompetitorId: string;
+  dimensions: Array<{ id: string; name: string }>;
   language: string;
   pages: Array<{ url: string; markdown: string }>;
   phase: string;
-  splitDepth?: number;
-}): Promise<{ cells: ModelCell[]; failures: Map<string, string> }> {
-  const phase = input.splitDepth
-    ? `${input.phase}_split_${input.splitDepth}`
-    : input.phase;
-  let response: Awaited<ReturnType<typeof extractCompetitorCells>>;
+}): Promise<Awaited<ReturnType<typeof extractCompetitorCells>>> {
   try {
-    response = await extractCompetitorCells({
+    return await extractCompetitorCells({
+      competitorId: input.promptCompetitorId,
       dimensions: input.dimensions,
       language: input.language,
       pages: input.pages,
@@ -102,7 +68,7 @@ async function extractDimensionBatch(input: {
   } catch (error) {
     console.error("[claude-extraction] request failed", {
       competitorId: input.competitorId,
-      phase,
+      phase: input.phase,
       dimensionCount: input.dimensions.length,
       stop_reason: null,
       input_tokens: null,
@@ -113,258 +79,79 @@ async function extractDimensionBatch(input: {
     });
     throw error;
   }
-
-  console.log("[claude-extraction] response", {
-    competitorId: input.competitorId,
-    phase,
-    dimensionCount: input.dimensions.length,
-    stop_reason: response.stopReason,
-    input_tokens: response.usage.inputTokens,
-    output_tokens: response.usage.outputTokens,
-    cache_creation_input_tokens: response.usage.cacheCreationInputTokens,
-    cache_read_input_tokens: response.usage.cacheReadInputTokens,
-    parse_error: response.parseError,
-  });
-
-  if (response.stopReason === "max_tokens") {
-    if (input.dimensions.length === 1) {
-      return {
-        cells: [],
-        failures: new Map([
-          [
-            normalizeDimensionKey(input.dimensions[0]),
-            "Claude alcanzó el límite de salida incluso al extraer una sola dimensión.",
-          ],
-        ]),
-      };
-    }
-
-    const midpoint = Math.ceil(input.dimensions.length / 2);
-    const first = await extractDimensionBatch({
-      ...input,
-      dimensions: input.dimensions.slice(0, midpoint),
-      splitDepth: (input.splitDepth ?? 0) + 1,
-    });
-    const second = await extractDimensionBatch({
-      ...input,
-      dimensions: input.dimensions.slice(midpoint),
-      splitDepth: (input.splitDepth ?? 0) + 1,
-    });
-    return {
-      cells: [...first.cells, ...second.cells],
-      failures: new Map([...first.failures, ...second.failures]),
-    };
-  }
-
-  if (!response.cells) {
-    throw new Error(response.parseError ?? "Claude no devolvió celdas estructuradas.");
-  }
-
-  return { cells: response.cells.cells, failures: new Map() };
 }
 
-function unverifiedCell(
-  competitorId: string,
-  dimension: string,
-  value: string,
-  sourceUrl: string | null,
-  evidence: string | null,
-  validationReason: string,
-  fetchedAt: string,
-): CellRecord {
-  return {
-    competitorId,
-    dimension,
-    value,
-    sourceUrl,
-    evidence,
-    status: CellStatusSchema.parse("evidencia_no_verificada"),
-    validationReason,
-    fetchedAt,
-  };
+function rawDimensionIdentity(
+  cell: unknown,
+  dimensions: Array<{ id: string; name: string }>,
+): string | null {
+  if (!cell || typeof cell !== "object" || Array.isArray(cell)) {
+    return null;
+  }
+  const record = cell as Record<string, unknown>;
+  return resolveDimensionIdentity(
+    record.dimensionId ?? record.dimension,
+    dimensions,
+  )?.id ?? null;
 }
 
-function validatedCells(
-  competitorId: string,
-  dimensions: string[],
-  modelCells: ModelCell[],
-  pages: Array<{ url: string; markdown: string; fetchedAt: string }>,
-  missingReasons: Map<string, string>,
-): CellRecord[] {
-  const pagesByUrl = new Map(
-    pages.map((page) => [normalizeUrlForComparison(page.url), page]),
-  );
-  const mostRecentRead = latestReadDate(pages);
-  const modelCellsByDimension = new Map<string, ModelCell[]>();
-  for (const cell of modelCells) {
-    const key = normalizeDimensionKey(cell.dimension);
-    modelCellsByDimension.set(key, [
-      ...(modelCellsByDimension.get(key) ?? []),
-      cell,
-    ]);
+function isValidExtractionCell(cell: unknown): boolean {
+  if (!cell || typeof cell !== "object" || Array.isArray(cell)) {
+    return false;
   }
+  const record = cell as Record<string, unknown>;
+  const compatible =
+    record.dimensionId === undefined && typeof record.dimension === "string"
+      ? { ...record, dimensionId: record.dimension }
+      : record;
+  return ClaudeExtractionCellSchema.safeParse(compatible).success;
+}
 
-  const expectedCells = dimensions.map((dimension) => {
-    const matches = modelCellsByDimension.get(normalizeDimensionKey(dimension)) ?? [];
-    if (matches.length === 0) {
-      const missingReason =
-        missingReasons.get(normalizeDimensionKey(dimension)) ??
-        "Claude no devolvió una celda para esta dimensión.";
-      return unverifiedCell(
-        competitorId,
-        dimension,
-        "No se recibió una respuesta para esta dimensión.",
-        null,
-        null,
-        missingReason,
-        mostRecentRead,
-      );
-    }
-
-    if (matches.length > 1) {
-      return unverifiedCell(
-        competitorId,
-        dimension,
-        matches.map((cell) => cell.value).join(" | ").slice(0, 5000),
-        null,
-        matches
-          .flatMap((cell) => (cell.evidence ? [cell.evidence] : []))
-          .join(" | ")
-          .slice(0, 1000) || null,
-        "Claude devolvió más de una celda para esta dimensión.",
-        mostRecentRead,
-      );
-    }
-
-    const cell = matches[0];
-    if (cell.status === "no_encontrado") {
-      return {
-        competitorId,
-        dimension,
-        value: "No encontrado",
-        sourceUrl: null,
-        evidence: null,
-        status: "no_encontrado" as const,
-        validationReason: null,
-        fetchedAt: mostRecentRead,
-      };
-    }
-
-    const reasons: string[] = [];
-    let sourcePage:
-      | (typeof pages)[number]
-      | undefined;
-    if (!cell.sourceUrl) {
-      reasons.push("No se indicó una URL fuente.");
+function mergeExtractionAttempts(
+  initial: unknown[],
+  retry: unknown[],
+  dimensions: Array<{ id: string; name: string }>,
+): unknown[] {
+  const initialByDimension = new Map<string, unknown[]>();
+  const retryByDimension = new Map<string, unknown[]>();
+  const unrecognized: unknown[] = [];
+  for (const cell of initial) {
+    const id = rawDimensionIdentity(cell, dimensions);
+    if (!id) {
+      unrecognized.push(cell);
     } else {
-      try {
-        sourcePage = pagesByUrl.get(normalizeUrlForComparison(cell.sourceUrl));
-      } catch {
-        sourcePage = undefined;
-      }
-      if (!sourcePage) {
-        reasons.push("La URL fuente no es una página guardada de este competidor.");
-      }
+      initialByDimension.set(id, [
+        ...(initialByDimension.get(id) ?? []),
+        cell,
+      ]);
     }
-
-    const normalizedEvidence = cell.evidence
-      ? normalizedText(cell.evidence)
-      : "";
-    if (!normalizedEvidence) {
-      reasons.push("No se proporcionó evidencia textual.");
-    } else if (normalizedEvidence.split(" ").length >= 20) {
-      reasons.push("La evidencia debe tener menos de 20 palabras.");
-    } else if (
-      sourcePage &&
-      !normalizedText(markdownBodyForEvidence(sourcePage.markdown)).includes(
-        normalizedEvidence,
-      )
-    ) {
-      reasons.push("La evidencia no aparece textualmente en el markdown fuente.");
+  }
+  for (const cell of retry) {
+    const id = rawDimensionIdentity(cell, dimensions);
+    if (!id) {
+      unrecognized.push(cell);
+    } else {
+      retryByDimension.set(id, [...(retryByDimension.get(id) ?? []), cell]);
     }
-    if (!cell.value.trim()) {
-      reasons.push("El valor de la celda está vacío.");
+  }
+
+  const merged: unknown[] = [...unrecognized];
+  for (const dimension of dimensions) {
+    const first = initialByDimension.get(dimension.id) ?? [];
+    const second = retryByDimension.get(dimension.id) ?? [];
+    const validFirst = first.filter(isValidExtractionCell);
+    const validSecond = second.filter(isValidExtractionCell);
+    if (validFirst.length === 1) {
+      merged.push(validFirst[0]);
+    } else if (validFirst.length > 1) {
+      merged.push(...validFirst);
+    } else if (validSecond.length > 0) {
+      merged.push(...validSecond);
+    } else {
+      merged.push(...(first.length > 0 ? first : second));
     }
-
-    if (reasons.length > 0) {
-      return unverifiedCell(
-        competitorId,
-        dimension,
-        cell.value,
-        sourcePage?.url ?? null,
-        cell.evidence ?? null,
-        reasons.join(" "),
-        sourcePage?.fetchedAt ?? mostRecentRead,
-      );
-    }
-
-    if (!sourcePage || typeof cell.evidence !== "string") {
-      return unverifiedCell(
-        competitorId,
-        dimension,
-        cell.value,
-        sourcePage?.url ?? null,
-        cell.evidence ?? null,
-        "No se pudo validar la URL fuente y la evidencia.",
-        sourcePage?.fetchedAt ?? mostRecentRead,
-      );
-    }
-
-    return {
-      competitorId,
-      dimension,
-      value: cell.value,
-      sourceUrl: sourcePage.url,
-      evidence: cell.evidence,
-      status: cell.status,
-      validationReason: null,
-      fetchedAt: sourcePage.fetchedAt,
-    };
-  });
-
-  const expectedDimensions = new Set(
-    dimensions.map(normalizeDimensionKey),
-  );
-  const occupiedDimensions = new Set(
-    dimensions.map(normalizeDimensionKey),
-  );
-  const unexpectedCells = modelCells.filter(
-    (cell) => !expectedDimensions.has(normalizeDimensionKey(cell.dimension)),
-  );
-  const additionalCells = unexpectedCells.map((cell, index) => {
-    const base = `No reconocida: ${cell.dimension}`.slice(0, 120);
-    let dimension = base;
-    let suffix = 2;
-    while (occupiedDimensions.has(normalizeDimensionKey(dimension))) {
-      const ending = ` (${suffix})`;
-      dimension = `${base.slice(0, 120 - ending.length)}${ending}`;
-      suffix += 1;
-    }
-    occupiedDimensions.add(normalizeDimensionKey(dimension));
-
-    let sourcePage:
-      | (typeof pages)[number]
-      | undefined;
-    if (cell.sourceUrl) {
-      try {
-        sourcePage = pagesByUrl.get(normalizeUrlForComparison(cell.sourceUrl));
-      } catch {
-        sourcePage = undefined;
-      }
-    }
-
-    return unverifiedCell(
-      competitorId,
-      dimension,
-      cell.value,
-      sourcePage?.url ?? null,
-      cell.evidence ?? null,
-      `Claude devolvió una dimensión que no existe en el brief (${index + 1}).`,
-      sourcePage?.fetchedAt ?? mostRecentRead,
-    );
-  });
-
-  return [...expectedCells, ...additionalCells];
+  }
+  return merged;
 }
 
 function matrixResponse(projectId: string): Response {
@@ -457,112 +244,145 @@ export async function POST(
     );
   }
 
+  const language = researchLanguagePromptName(getResearchLanguage(brief));
+  const identities = createResearchIdentityMap({
+    dimensions: brief.dimensions,
+    competitors: extractionCompetitors.map(({ id, name }) => ({ id, name })),
+  });
+  const dimensionIdentities = identities.dimensions;
   const pagesByCompetitor = new Map(
     extractionCompetitors.map((competitor) => [
       competitor.id,
-      getCachedPagesWithMarkdown(competitor.id),
+      filterEligiblePages(getCachedPagesWithMarkdown(competitor.id)).accepted,
     ]),
   );
-  const missingPages = extractionCompetitors.filter(
-    (competitor) => (pagesByCompetitor.get(competitor.id)?.length ?? 0) === 0,
-  );
-  if (missingPages.length > 0) {
-    return Response.json(
-      {
-        error: `Guarda al menos una página leída para cada competidor antes de extraer: ${missingPages.map((item) => item.name).join(", ")}.`,
-      },
-      { status: 409 },
-    );
-  }
-
-  const language = researchLanguagePromptName(getResearchLanguage(brief));
   const cells: CellRecord[] = [];
-  try {
-    for (const competitor of extractionCompetitors) {
-      const pages = pagesByCompetitor.get(competitor.id) ?? [];
-      const initial = await extractDimensionBatch({
+  for (const competitor of extractionCompetitors) {
+    const pages = pagesByCompetitor.get(competitor.id) ?? [];
+    if (pages.length === 0) {
+      const noPages = validateExtractionCells({
         competitorId: competitor.id,
-        dimensions: brief.dimensions,
+        dimensions: dimensionIdentities,
+        rawCells: [],
+        pages: [],
+        missingReasons: new Map(
+          dimensionIdentities.map((dimension) => [
+            dimension.id,
+            "No hay páginas adecuadas guardadas para este competidor.",
+          ]),
+        ),
+      });
+      cells.push(...noPages.cells);
+      console.warn("[research-extraction:page-quality]", {
+        competitorId: competitor.id,
+        rejected_count: getCachedPagesWithMarkdown(competitor.id).length,
+        validation_failures: ["No hay páginas adecuadas guardadas."],
+      });
+      continue;
+    }
+
+    let initial: Awaited<ReturnType<typeof extractDimensionBatch>>;
+    try {
+      initial = await extractDimensionBatch({
+        competitorId: competitor.id,
+        promptCompetitorId: competitorIdentifier(competitor.id),
+        dimensions: dimensionIdentities,
         language,
         pages: pages.map(({ url, markdown }) => ({ url, markdown })),
         phase: "initial",
       });
-      const initialCoverage = createClaudeExtractionCoverageSchema(
-        brief.dimensions,
-      ).safeParse({ cells: initial.cells });
-      const missingFromInitial = missingDimensions(brief.dimensions, initial.cells);
-      const combinedCells = [...initial.cells];
-      const missingReasons = new Map(initial.failures);
-      const retryDimensions = missingFromInitial.filter(
-        (dimension) => !initial.failures.has(normalizeDimensionKey(dimension)),
-      );
-
-      if (!initialCoverage.success && retryDimensions.length > 0) {
-        try {
-          const recovery = await extractDimensionBatch({
-            competitorId: competitor.id,
-            dimensions: retryDimensions,
-            language,
-            pages: pages.map(({ url, markdown }) => ({ url, markdown })),
-            phase: "missing_retry",
-          });
-          const recoveryCoverage = createClaudeExtractionCoverageSchema(
-            retryDimensions,
-          ).safeParse({ cells: recovery.cells });
-          combinedCells.push(...recovery.cells);
-          for (const [dimension, reason] of recovery.failures) {
-            missingReasons.set(normalizeDimensionKey(dimension), reason);
-          }
-          if (!recoveryCoverage.success) {
-            for (const dimension of missingDimensions(
-              retryDimensions,
-              recovery.cells,
-            )) {
-              if (!missingReasons.has(normalizeDimensionKey(dimension))) {
-                missingReasons.set(
-                  normalizeDimensionKey(dimension),
-                  "Claude no devolvió esta dimensión después del reintento.",
-                );
-              }
-            }
-          }
-        } catch (error) {
-          const reason = `Falló el reintento para las dimensiones faltantes: ${publicError(
-            error,
-            process.env.ANTHROPIC_API_KEY,
-          )}`;
-          console.error(
-            `Falló el reintento de extracción para ${competitor.name}.`,
-            publicError(error, process.env.ANTHROPIC_API_KEY),
-          );
-          for (const dimension of retryDimensions) {
-            missingReasons.set(normalizeDimensionKey(dimension), reason);
-          }
-        }
+    } catch (error) {
+      if (error instanceof ClaudeConfigurationError) {
+        return Response.json({ error: error.message }, { status: 503 });
       }
-
-      cells.push(
-        ...validatedCells(
-          competitor.id,
-          brief.dimensions,
-          combinedCells,
-          pages,
-          missingReasons,
+      const failed = validateExtractionCells({
+        competitorId: competitor.id,
+        dimensions: dimensionIdentities,
+        rawCells: [],
+        pages,
+        missingReasons: new Map(
+          dimensionIdentities.map((dimension) => [
+            dimension.id,
+            `Falló el análisis: ${publicError(error, process.env.ANTHROPIC_API_KEY)}`,
+          ]),
         ),
-      );
+      });
+      cells.push(...failed.cells);
+      console.error("[research-extraction:competitor-failed]", {
+        competitorId: competitor.id,
+        validation_failures: failed.cells.map((cell) => cell.validationReason),
+      });
+      continue;
     }
-  } catch (error) {
-    if (error instanceof ClaudeConfigurationError) {
-      return Response.json({ error: error.message }, { status: 503 });
+
+    const validInitialIds = new Set(
+      initial.cells.flatMap((cell) => {
+        if (!isValidExtractionCell(cell)) {
+          return [];
+        }
+        const id = rawDimensionIdentity(cell, dimensionIdentities);
+        return id ? [id] : [];
+      }),
+    );
+    const retryDimensions =
+      initial.stopReason === "max_tokens"
+        ? dimensionIdentities
+        : dimensionIdentities.filter(
+            (dimension) => !validInitialIds.has(dimension.id),
+          );
+    let combinedCells = initial.cells;
+    let finalParseError = initial.parseError;
+    if (retryDimensions.length > 0) {
+      try {
+        const retry = await extractDimensionBatch({
+          competitorId: competitor.id,
+          promptCompetitorId: competitorIdentifier(competitor.id),
+          dimensions: retryDimensions,
+          language,
+          pages: pages.map(({ url, markdown }) => ({ url, markdown })),
+          phase: "single_retry",
+        });
+        combinedCells = mergeExtractionAttempts(
+          initial.cells,
+          retry.cells,
+          dimensionIdentities,
+        );
+        finalParseError = retry.parseError ?? initial.parseError;
+      } catch (error) {
+        finalParseError = publicError(error, process.env.ANTHROPIC_API_KEY);
+        console.error("[research-extraction:retry-failed]", {
+          competitorId: competitor.id,
+          validation_failures: [finalParseError],
+        });
+      }
     }
-    console.error(
-      "No se pudo completar la extracción de la matriz.",
-      publicError(error, process.env.ANTHROPIC_API_KEY),
-    );
-    return Response.json(
-      { error: "No se pudo completar la extracción. Los resultados anteriores se conservaron." },
-      { status: 502 },
-    );
+
+    const validated = validateExtractionCells({
+      competitorId: competitor.id,
+      dimensions: dimensionIdentities,
+      rawCells: combinedCells,
+      pages,
+      missingReasons: finalParseError
+        ? new Map(
+            retryDimensions.map((dimension) => [
+              dimension.id,
+              `La respuesta quedó incompleta y no se pudo recuperar: ${finalParseError}`,
+            ]),
+          )
+        : undefined,
+    });
+    cells.push(...validated.cells);
+    if (validated.rejected > 0 || initial.invalidRows.length > 0) {
+      console.warn("[research-extraction:validation]", {
+        competitorId: competitor.id,
+        accepted_count: validated.accepted,
+        rejected_count: validated.rejected,
+        parse_error: finalParseError,
+        validation_failures: validated.cells
+          .filter((cell) => cell.validationReason)
+          .map((cell) => cell.validationReason),
+      });
+    }
   }
 
   saveCells(cells);

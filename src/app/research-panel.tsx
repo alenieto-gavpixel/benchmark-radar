@@ -15,7 +15,6 @@ import {
   MapResearchResponseSchema,
   MatrixCellSchema,
   MatrixResponseSchema,
-  normalizeDimensionKey,
   ProjectInsightsResponseSchema,
   ScrapeResearchResponseSchema,
   type Brief,
@@ -29,6 +28,10 @@ import {
   buildMarkdownExport,
   buildResearchExportFilename,
 } from "@/lib/research-export";
+import {
+  disallowedPageReason,
+  normalizeDimensionKey,
+} from "@/lib/research-validation";
 
 type CachedPage = z.infer<typeof CachedPageSchema>;
 type MapCompetitorResult = z.infer<typeof MapCompetitorResultSchema>;
@@ -177,6 +180,10 @@ function CandidateCard({
       (!isSameDomain(url, website) && !isSameDomain(url, canonicalWebsite))
     ) {
       setFormError(t("manualUrlDomainError"));
+      return;
+    }
+    if (disallowedPageReason({ url: url.toString() })) {
+      setFormError(t("disallowedPageUrl"));
       return;
     }
     if (entry.pages.some((page) => page.url === url.toString())) {
@@ -799,6 +806,10 @@ export default function ResearchPanel({
       (cell) => cell.status === "evidencia_no_verificada",
     ).length,
   };
+  const matrixAcceptedCount =
+    matrixStatusCounts.encontrado +
+    matrixStatusCounts.parcial +
+    matrixStatusCounts.no_encontrado;
   const unassociatedMatrixCells = matrixCells.filter(
     (cell) =>
       !brief.dimensions.some(
@@ -903,7 +914,7 @@ export default function ResearchPanel({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ confirmed: true, expectedCalls: 1 }),
+          body: JSON.stringify({ confirmed: true, expectedCalls: 2 }),
         },
         locale,
       );
@@ -1306,6 +1317,11 @@ export default function ResearchPanel({
                         {t("shortPageAlert")}
                       </p>
                     )}
+                    {result.cookieWall && (
+                      <p role="alert" className="mt-2 text-sm font-medium text-amber-800">
+                        {t("cookieWallAlert")}
+                      </p>
+                    )}
                     {result.error && (
                       <p className="mt-2 text-sm text-red-800">
                         {translateServerMessage(locale, result.error)}
@@ -1415,6 +1431,12 @@ export default function ResearchPanel({
                     unverified: matrixStatusCounts.evidencia_no_verificada,
                   })}
                 </div>
+                <p className="mt-2 text-sm text-zinc-700">
+                  {t("validationCountSummary", {
+                    accepted: matrixAcceptedCount,
+                    rejected: matrixStatusCounts.evidencia_no_verificada,
+                  })}
+                </p>
                 <div className="mt-4 overflow-x-auto rounded-xl border border-zinc-200">
                   <table className="min-w-full border-collapse text-left text-sm">
                     <thead className="bg-zinc-100 text-zinc-800">
@@ -1589,6 +1611,25 @@ export default function ResearchPanel({
               <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
                 {t("staleInsights")}
               </p>
+            )}
+            {insightsState?.validation && (
+              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                <p className="font-semibold">
+                  {t("insightValidationSummary", {
+                    accepted: insightsState.validation.accepted,
+                    rejected: insightsState.validation.rejected,
+                  })}
+                </p>
+                {insightsState.validation.issues.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    {insightsState.validation.issues.map((issue, index) => (
+                      <li key={`${issue.section}-${index}`}>
+                        {issue.reason}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button

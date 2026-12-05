@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { MatrixCellSchema, normalizeDimensionKey } from "@/lib/schemas";
+import { MatrixCellSchema } from "@/lib/schemas";
+import { normalizeDimensionKey } from "@/lib/research-validation";
 import {
   getBrief,
   getCachedPages,
