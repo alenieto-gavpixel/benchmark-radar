@@ -2,8 +2,10 @@ import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import {
   BriefSchema,
+  CellStatusSchema,
   CompetitorSchema,
   IntakeSessionSchema,
   ProjectListItemSchema,
@@ -73,10 +75,11 @@ database.exec(`
     competitorId TEXT NOT NULL,
     dimension TEXT NOT NULL,
     value TEXT NOT NULL,
-    sourceUrl TEXT NOT NULL,
-    evidence TEXT NOT NULL,
+    sourceUrl TEXT,
+    evidence TEXT,
     status TEXT NOT NULL,
     fetchedAt TEXT NOT NULL,
+    validationReason TEXT,
     PRIMARY KEY (competitorId, dimension)
   );
 
@@ -96,6 +99,48 @@ if (!competitorColumns.some((column) => column.name === "canonicalWebsite")) {
 const pageColumns = database.pragma("table_info(Page)") as Array<{ name: string }>;
 if (!pageColumns.some((column) => column.name === "dimensions")) {
   database.exec("ALTER TABLE Page ADD COLUMN dimensions TEXT NOT NULL DEFAULT '[]'");
+}
+
+const cellColumns = database.pragma("table_info(Cell)") as Array<{
+  name: string;
+  notnull: number;
+}>;
+const sourceUrlColumn = cellColumns.find((column) => column.name === "sourceUrl");
+const evidenceColumn = cellColumns.find((column) => column.name === "evidence");
+const hasValidationReason = cellColumns.some(
+  (column) => column.name === "validationReason",
+);
+if (sourceUrlColumn?.notnull || evidenceColumn?.notnull) {
+  const validationReasonExpression = hasValidationReason
+    ? "validationReason"
+    : "NULL";
+  const migrateCells = database.transaction(() => {
+    database.exec(`
+      CREATE TABLE Cell_migration (
+        competitorId TEXT NOT NULL,
+        dimension TEXT NOT NULL,
+        value TEXT NOT NULL,
+        sourceUrl TEXT,
+        evidence TEXT,
+        status TEXT NOT NULL,
+        fetchedAt TEXT NOT NULL,
+        validationReason TEXT,
+        PRIMARY KEY (competitorId, dimension)
+      );
+      INSERT INTO Cell_migration (
+        competitorId, dimension, value, sourceUrl, evidence, status, fetchedAt,
+        validationReason
+      )
+      SELECT competitorId, dimension, value, sourceUrl, evidence, status, fetchedAt,
+        ${validationReasonExpression}
+      FROM Cell;
+      DROP TABLE Cell;
+      ALTER TABLE Cell_migration RENAME TO Cell;
+    `);
+  });
+  migrateCells();
+} else if (!hasValidationReason) {
+  database.exec("ALTER TABLE Cell ADD COLUMN validationReason TEXT");
 }
 
 type ProjectSummaryRow = {
@@ -136,6 +181,19 @@ type CachedPageRow = {
 type CachedPageDatabaseRow = Omit<CachedPageRow, "dimensions"> & {
   dimensions: string;
 };
+
+export type CellRecord = {
+  competitorId: string;
+  dimension: string;
+  value: string;
+  sourceUrl: string | null;
+  evidence: string | null;
+  status: z.infer<typeof CellStatusSchema>;
+  fetchedAt: string;
+  validationReason: string | null;
+};
+
+type CellDatabaseRow = Omit<CellRecord, "status"> & { status: string };
 
 export function listProjects(): ProjectListItem[] {
   const rows = database
@@ -294,6 +352,70 @@ export function getCachedPage(
   return row
     ? { ...row, dimensions: JSON.parse(row.dimensions) as string[] }
     : null;
+}
+
+export function getCachedPagesWithMarkdown(
+  competitorId: string,
+): CachedPageRow[] {
+  const rows = database
+    .prepare(
+      "SELECT competitorId, url, markdown, fetchedAt, dimensions FROM Page WHERE competitorId = ? ORDER BY fetchedAt DESC",
+    )
+    .all(competitorId) as CachedPageDatabaseRow[];
+
+  return rows.map((row) => ({
+    ...row,
+    dimensions: JSON.parse(row.dimensions) as string[],
+  }));
+}
+
+export function getCells(projectId: string): CellRecord[] {
+  const rows = database
+    .prepare(
+      `SELECT Cell.competitorId, Cell.dimension, Cell.value, Cell.sourceUrl,
+        Cell.evidence, Cell.status, Cell.fetchedAt, Cell.validationReason
+      FROM Cell
+      INNER JOIN Competitor ON Competitor.id = Cell.competitorId
+      WHERE Competitor.projectId = ?
+      ORDER BY Competitor.rowid, Cell.rowid`,
+    )
+    .all(projectId) as CellDatabaseRow[];
+
+  return rows.map((row) => ({
+    ...row,
+    status: CellStatusSchema.parse(row.status),
+  }));
+}
+
+export function saveCells(cells: CellRecord[]): void {
+  const competitorIds = [...new Set(cells.map((cell) => cell.competitorId))];
+  const save = database.transaction(() => {
+    const remove = database.prepare("DELETE FROM Cell WHERE competitorId = ?");
+    for (const competitorId of competitorIds) {
+      remove.run(competitorId);
+    }
+
+    const insert = database.prepare(
+      `INSERT INTO Cell (
+        competitorId, dimension, value, sourceUrl, evidence, status, fetchedAt,
+        validationReason
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const cell of cells) {
+      insert.run(
+        cell.competitorId,
+        cell.dimension,
+        cell.value,
+        cell.sourceUrl,
+        cell.evidence,
+        cell.status,
+        cell.fetchedAt,
+        cell.validationReason,
+      );
+    }
+  });
+
+  save();
 }
 
 export function saveCachedPage(

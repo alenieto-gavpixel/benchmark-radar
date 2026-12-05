@@ -2,6 +2,7 @@ import Firecrawl from "@mendable/firecrawl-js";
 import {
   ScrapeResearchRequestSchema,
   ScrapeResearchResponseSchema,
+  normalizeDimensionKey,
   type Competitor,
 } from "@/lib/schemas";
 import {
@@ -164,7 +165,7 @@ export async function POST(
     competitors.map((competitor: Competitor) => [competitor.id, competitor]),
   );
   const dimensionsByName = new Map(
-    brief.dimensions.map((dimension) => [dimension.toLowerCase(), dimension]),
+    brief.dimensions.map((dimension) => [normalizeDimensionKey(dimension), dimension]),
   );
   const normalizedPages: Array<{
     competitorId: string;
@@ -219,7 +220,7 @@ export async function POST(
 
     const dimensions = new Set<string>();
     for (const dimension of page.dimensions) {
-      const canonical = dimensionsByName.get(dimension.toLowerCase());
+      const canonical = dimensionsByName.get(normalizeDimensionKey(dimension));
       if (!canonical) {
         return Response.json(
           { error: "Una página tiene una dimensión que no existe en el brief." },

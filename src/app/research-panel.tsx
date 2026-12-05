@@ -6,6 +6,9 @@ import {
   ApiErrorSchema,
   CompetitorsResponseSchema,
   MapResearchResponseSchema,
+  MatrixCellSchema,
+  MatrixResponseSchema,
+  normalizeDimensionKey,
   ScrapeResearchResponseSchema,
   type Brief,
   type CachedPageSchema,
@@ -17,6 +20,7 @@ import {
 type CachedPage = z.infer<typeof CachedPageSchema>;
 type MapCompetitorResult = z.infer<typeof MapCompetitorResultSchema>;
 type ScrapePageResult = z.infer<typeof ScrapePageResultSchema>;
+type MatrixCell = z.infer<typeof MatrixCellSchema>;
 type ScrapePageRequest = {
   competitorId: string;
   url: string;
@@ -342,9 +346,12 @@ export default function ResearchPanel({
   const [review, setReview] = useState<ReviewCompetitor[]>([]);
   const [scrapeResults, setScrapeResults] = useState<ScrapePageResult[]>([]);
   const [retryPages, setRetryPages] = useState<ScrapePageRequest[]>([]);
+  const [matrixCells, setMatrixCells] = useState<MatrixCell[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [extracting, setExtracting] = useState(false);
   const [error, setError] = useState("");
+  const [matrixError, setMatrixError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -374,6 +381,30 @@ export default function ResearchPanel({
       active = false;
     };
   }, [projectId, brief]);
+
+  useEffect(() => {
+    let active = true;
+    void apiRequest(
+      `/api/projects/${projectId}/research/extract`,
+      MatrixResponseSchema,
+    )
+      .then((response) => {
+        if (active) {
+          setMatrixCells(response.cells);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setMatrixError(
+            errorText(cause, "No se pudo cargar la matriz guardada."),
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
 
   function updateCompetitor(index: number, field: "name" | "website", value: string) {
     setCompetitors((current) =>
@@ -564,6 +595,38 @@ export default function ResearchPanel({
         cached.competitorId === page.competitorId && cached.url === page.url,
     ),
   ).length;
+  const competitorsWithPages = competitors.filter(
+    (competitor) =>
+      competitor.id &&
+      cachedPages.some((page) => page.competitorId === competitor.id),
+  ).length;
+  const expectedCallCount =
+    competitors.length >= 3 && competitors.length <= 4
+      ? competitors.length
+      : 0;
+  const extractionReady =
+    expectedCallCount > 0 && competitorsWithPages === competitors.length;
+  const competitorsMissingPages = competitors.filter(
+    (competitor) =>
+      !competitor.id ||
+      !cachedPages.some((page) => page.competitorId === competitor.id),
+  );
+  const isBusy = busy || extracting;
+  const matrixStatusCounts = {
+    encontrado: matrixCells.filter((cell) => cell.status === "encontrado").length,
+    parcial: matrixCells.filter((cell) => cell.status === "parcial").length,
+    no_encontrado: matrixCells.filter((cell) => cell.status === "no_encontrado").length,
+    evidencia_no_verificada: matrixCells.filter(
+      (cell) => cell.status === "evidencia_no_verificada",
+    ).length,
+  };
+  const unassociatedMatrixCells = matrixCells.filter(
+    (cell) =>
+      !brief.dimensions.some(
+        (dimension) =>
+          normalizeDimensionKey(dimension) === normalizeDimensionKey(cell.dimension),
+      ),
+  );
 
   async function scrapePages(
     pages: ScrapePageRequest[],
@@ -642,6 +705,51 @@ export default function ResearchPanel({
     await scrapePages(retryPages, false, true);
   }
 
+  async function extractMatrix(competitorId?: string) {
+    const targetCompetitor = competitorId
+      ? competitors.find((competitor) => competitor.id === competitorId)
+      : undefined;
+    const targetHasPages =
+      targetCompetitor?.id &&
+      cachedPages.some((page) => page.competitorId === targetCompetitor.id);
+    if (
+      (competitorId && (!targetCompetitor || !targetHasPages)) ||
+      (!competitorId && !extractionReady)
+    ) {
+      setMatrixError(
+        competitorId
+          ? "Guarda al menos una página leída para ese competidor antes de extraer."
+          : "Guarda al menos una página leída para cada competidor antes de extraer.",
+      );
+      return;
+    }
+
+    setExtracting(true);
+    setMatrixError("");
+    try {
+      const response = await apiRequest(
+        `/api/projects/${projectId}/research/extract`,
+        MatrixResponseSchema,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            confirmed: true,
+            expectedCalls: competitorId ? 1 : expectedCallCount,
+            ...(competitorId ? { competitorId } : {}),
+          }),
+        },
+      );
+      setMatrixCells(response.cells);
+    } catch (cause) {
+      setMatrixError(
+        errorText(cause, "No se pudo extraer la matriz."),
+      );
+    } finally {
+      setExtracting(false);
+    }
+  }
+
   function addCompetitor() {
     if (competitors.length >= 4) {
       return;
@@ -713,7 +821,7 @@ export default function ResearchPanel({
                 </label>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={isBusy}
                   onClick={() => removeCompetitor(index)}
                   className="self-end rounded-lg px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
                 >
@@ -727,7 +835,7 @@ export default function ResearchPanel({
             <button
               type="button"
               onClick={addCompetitor}
-              disabled={busy || competitors.length >= 4}
+              disabled={isBusy || competitors.length >= 4}
               className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
             >
               Agregar competidor
@@ -735,7 +843,7 @@ export default function ResearchPanel({
             <button
               type="button"
               onClick={() => void saveCompetitorChanges()}
-              disabled={busy}
+              disabled={isBusy}
               className="rounded-xl border border-emerald-800 px-4 py-2.5 text-sm font-semibold text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"
             >
               Guardar competidores
@@ -743,10 +851,10 @@ export default function ResearchPanel({
             <button
               type="button"
               onClick={() => void mapAndProposePages()}
-              disabled={busy || competitors.length < 3 || competitors.length > 4}
+              disabled={isBusy || competitors.length < 3 || competitors.length > 4}
               className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
             >
-              {busy ? "Procesando..." : "Mapear y proponer páginas"}
+              {isBusy ? "Procesando..." : "Mapear y proponer páginas"}
             </button>
           </div>
 
@@ -781,7 +889,7 @@ export default function ResearchPanel({
                   entry={entry}
                   brief={brief}
                   cachedPages={cachedPages}
-                  disabled={busy}
+                  disabled={isBusy}
                   onToggle={(url) => togglePage(entry.competitorId, url)}
                   onRemove={(url) => removePage(entry.competitorId, url)}
                   onAddDimension={(url, dimension) => addPage(entry.competitorId, url, dimension)}
@@ -793,21 +901,25 @@ export default function ResearchPanel({
                   type="button"
                   onClick={() => void scrapeSelected(false)}
                   disabled={
-                    busy ||
+                    isBusy ||
                     selectedPages.length === 0 ||
                     competitors.length < 3 ||
                     competitors.length > 4
                   }
                   className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
                 >
-                  {busy ? "Leyendo páginas..." : "Confirmar y leer páginas"}
+                  {extracting
+                    ? "Extrayendo matriz..."
+                    : busy
+                      ? "Leyendo páginas..."
+                      : "Confirmar y leer páginas"}
                 </button>
                 {selectedCachedPages > 0 && (
                   <button
                     type="button"
                     onClick={() => void scrapeSelected(true)}
                     disabled={
-                      busy ||
+                      isBusy ||
                       selectedPages.length === 0 ||
                       competitors.length < 3 ||
                       competitors.length > 4
@@ -821,10 +933,10 @@ export default function ResearchPanel({
                   <button
                     type="button"
                     onClick={() => void retryFailedPages()}
-                    disabled={busy}
+                    disabled={isBusy}
                     className="rounded-xl border border-red-700 px-4 py-2.5 text-sm font-semibold text-red-900 hover:bg-red-50 disabled:opacity-50"
                   >
-                    {busy
+                    {isBusy
                       ? "Reintentando páginas..."
                       : `Reintentar páginas fallidas (${retryPages.length})`}
                   </button>
@@ -880,6 +992,250 @@ export default function ResearchPanel({
               </ul>
             </div>
           )}
+
+          <section className="mt-10 border-t border-zinc-200 pt-8">
+            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
+              Extracción y matriz
+            </p>
+            <h4 className="mt-2 text-xl font-semibold text-zinc-950">
+              Evidencia por competidor y dimensión
+            </h4>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-600">
+              Se hará una llamada inicial por competidor, usando únicamente sus
+              páginas guardadas y las dimensiones del brief. Si Claude alcanza
+              max_tokens, la extracción se divide en grupos; si faltan dimensiones,
+              se reintentan una sola vez. La matriz guardada se carga sin volver a
+              llamar a Claude.
+            </p>
+            <p className="mt-3 text-sm font-medium text-zinc-800">
+              Cuando todos tengan páginas guardadas, se harán {expectedCallCount}{" "}
+              {expectedCallCount === 1 ? "llamada inicial" : "llamadas iniciales"} a
+              Claude. La división por límite de salida o los reintentos por
+              dimensiones faltantes pueden añadir llamadas.
+            </p>
+            {!extractionReady && competitorsMissingPages.length > 0 && (
+              <p className="mt-2 text-sm text-amber-800">
+                Guarda al menos una página leída para cada competidor. Falta:{" "}
+                {competitorsMissingPages.map((item) => item.name || "Sin nombre").join(", ")}.
+              </p>
+            )}
+            {matrixError && (
+              <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                {matrixError}
+              </p>
+            )}
+            {expectedCallCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void extractMatrix()}
+                disabled={!extractionReady || isBusy}
+                className="mt-4 rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+              >
+                {extracting
+                  ? "Extrayendo..."
+                  : matrixCells.length > 0
+                    ? `Re-extraer matriz (${expectedCallCount} iniciales; posibles llamadas adicionales)`
+                    : `Confirmar extracción (${expectedCallCount} iniciales; posibles llamadas adicionales)`}
+              </button>
+            )}
+
+            {expectedCallCount > 0 && (
+              <div className="mt-5 rounded-xl border border-zinc-200 p-4">
+                <h5 className="font-semibold text-zinc-900">
+                  Extraer o re-extraer un competidor
+                </h5>
+                <p className="mt-1 text-sm text-zinc-600">
+                  Cada acción hace 1 llamada inicial a Claude. Si se alcanza el
+                  límite de salida o faltan dimensiones, puede hacer llamadas
+                  adicionales. Solo se reemplazan las celdas de ese competidor.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {competitors.map((competitor) => {
+                    const hasPages =
+                      Boolean(competitor.id) &&
+                      cachedPages.some(
+                        (page) => page.competitorId === competitor.id,
+                      );
+                    const hasCells = matrixCells.some(
+                      (cell) => cell.competitorId === competitor.id,
+                    );
+                    return (
+                      <button
+                        key={competitor.id ?? competitor.name}
+                        type="button"
+                        onClick={() => {
+                          if (competitor.id) {
+                            void extractMatrix(competitor.id);
+                          }
+                        }}
+                        disabled={!hasPages || isBusy}
+                        className="rounded-xl border border-emerald-800 px-3 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"
+                      >
+                        {extracting
+                          ? "Extrayendo..."
+                          : `${hasCells ? "Re-extraer" : "Extraer"} solo ${competitor.name || "competidor"} (1 inicial; posibles adicionales)`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {matrixCells.length > 0 && (
+              <>
+                <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+                  Encontrado: {matrixStatusCounts.encontrado} · Parcial:{" "}
+                  {matrixStatusCounts.parcial} · No encontrado:{" "}
+                  {matrixStatusCounts.no_encontrado} · Evidencia no verificada:{" "}
+                  {matrixStatusCounts.evidencia_no_verificada}
+                </div>
+                <div className="mt-4 overflow-x-auto rounded-xl border border-zinc-200">
+                  <table className="min-w-full border-collapse text-left text-sm">
+                    <thead className="bg-zinc-100 text-zinc-800">
+                      <tr>
+                        <th className="sticky left-0 min-w-40 border-b border-zinc-200 bg-zinc-100 p-3">
+                          Competidor
+                        </th>
+                        {brief.dimensions.map((dimension) => (
+                          <th
+                            key={dimension}
+                            className="min-w-64 border-b border-zinc-200 p-3 align-top"
+                          >
+                            {dimension}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {competitors.map((competitor) => (
+                        <tr key={competitor.id ?? competitor.name}>
+                          <th className="sticky left-0 border-b border-zinc-200 bg-white p-3 align-top font-semibold text-zinc-900">
+                            {competitor.name}
+                          </th>
+                          {brief.dimensions.map((dimension) => {
+                            const cell = matrixCells.find(
+                              (item) =>
+                                item.competitorId === competitor.id &&
+                                normalizeDimensionKey(item.dimension) ===
+                                  normalizeDimensionKey(dimension),
+                            );
+                            if (!cell) {
+                              return (
+                                <td
+                                  key={`${competitor.id}-${dimension}`}
+                                  className="border-b border-zinc-200 p-3 align-top text-zinc-500"
+                                >
+                                  Sin resultado
+                                </td>
+                              );
+                            }
+
+                            const pagesToLink =
+                              cell.status === "no_encontrado" || !cell.sourceUrl
+                                ? cell.reviewedPages
+                                : cell.reviewedPages.filter(
+                                    (page) => page.url === cell.sourceUrl,
+                                  );
+                            const statusLabel = {
+                              encontrado: "Encontrado",
+                              parcial: "Parcial",
+                              no_encontrado: "No encontrado",
+                              evidencia_no_verificada: "Evidencia no verificada",
+                            }[cell.status];
+
+                            return (
+                              <td
+                                key={`${competitor.id}-${dimension}`}
+                                className="border-b border-zinc-200 p-3 align-top"
+                              >
+                                <span className="font-semibold text-zinc-900">
+                                  {statusLabel}
+                                </span>
+                                {cell.value && cell.status !== "no_encontrado" && (
+                                  <p className="mt-1 whitespace-pre-wrap text-zinc-800">
+                                    {cell.value}
+                                  </p>
+                                )}
+                                {cell.evidence && (
+                                  <blockquote className="mt-2 border-l-2 border-zinc-300 pl-2 text-zinc-600">
+                                    {cell.status === "evidencia_no_verificada"
+                                      ? "Cita propuesta, no verificada: "
+                                      : ""}
+                                    “{cell.evidence}”
+                                  </blockquote>
+                                )}
+                                {cell.validationReason && (
+                                  <p className="mt-2 text-xs text-red-800">
+                                    Motivo: {cell.validationReason}
+                                  </p>
+                                )}
+                                <div className="mt-2 space-y-1">
+                                  {pagesToLink.map((page) => (
+                                    <p key={page.url}>
+                                      <a
+                                        href={page.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="break-all text-xs text-emerald-800 underline"
+                                      >
+                                        {page.url}
+                                      </a>
+                                      <span className="ml-1 text-xs text-zinc-500">
+                                        Leída{" "}
+                                        {new Date(page.fetchedAt).toLocaleDateString()}
+                                      </span>
+                                    </p>
+                                  ))}
+                                </div>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {unassociatedMatrixCells.length > 0 && (
+                  <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                    <h5 className="font-semibold text-amber-950">
+                      Respuestas con dimensión no reconocida
+                    </h5>
+                    <ul className="mt-2 space-y-3">
+                      {unassociatedMatrixCells.map((cell) => (
+                        <li
+                          key={`${cell.competitorId}-${cell.dimension}`}
+                          className="text-sm text-amber-950"
+                        >
+                          <p>
+                            {competitors.find(
+                              (item) => item.id === cell.competitorId,
+                            )?.name ?? "Competidor"} · {cell.dimension}
+                          </p>
+                          <p className="mt-1">{cell.value}</p>
+                          {cell.validationReason && (
+                            <p className="mt-1 text-xs">
+                              Motivo: {cell.validationReason}
+                            </p>
+                          )}
+                          {cell.reviewedPages.map((page) => (
+                            <a
+                              key={page.url}
+                              href={page.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-1 block break-all text-xs text-emerald-900 underline"
+                            >
+                              {page.url}
+                            </a>
+                          ))}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
         </>
       )}
     </section>

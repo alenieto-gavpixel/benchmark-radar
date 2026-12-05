@@ -7,6 +7,15 @@ export const REQUIRED_DIMENSIONS = [
   "Precios y planes",
 ] as const;
 
+export function normalizeDimensionKey(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
 export const ProjectSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1),
@@ -74,9 +83,9 @@ export const ClaudeBriefSchema = BriefFieldsSchema;
 export const BriefSchema = BriefFieldsSchema.extend({
   qa: z.array(RecordedAnswerSchema).max(40),
 }).superRefine((brief, context) => {
-  const dimensions = new Set(brief.dimensions.map((item) => item.toLowerCase()));
+  const dimensions = new Set(brief.dimensions.map(normalizeDimensionKey));
   for (const requiredDimension of REQUIRED_DIMENSIONS) {
-    if (!dimensions.has(requiredDimension.toLowerCase())) {
+    if (!dimensions.has(normalizeDimensionKey(requiredDimension))) {
       context.addIssue({
         code: "custom",
         message: `La dimensión obligatoria "${requiredDimension}" no puede eliminarse.`,
@@ -251,6 +260,83 @@ export const ScrapePageResultSchema = z.object({
 
 export const ScrapeResearchResponseSchema = z.object({
   results: z.array(ScrapePageResultSchema),
+});
+
+export const ClaudeExtractionCellSchema = z.object({
+  dimension: z.string().trim().min(1).max(120),
+  value: z.string().trim().max(5000),
+  sourceUrl: z.string().trim().max(2000).nullable(),
+  evidence: z.string().trim().max(20_000).nullable(),
+  status: z.enum(["encontrado", "parcial", "no_encontrado"]),
+});
+
+export const ClaudeExtractionResponseSchema = z.object({
+  cells: z.array(ClaudeExtractionCellSchema).max(20),
+});
+
+export function createClaudeExtractionCoverageSchema(dimensions: string[]) {
+  const expectedDimensions = new Set(
+    dimensions.map(normalizeDimensionKey),
+  );
+  return ClaudeExtractionResponseSchema.superRefine(({ cells }, context) => {
+    const counts = new Map<string, number>();
+    for (const cell of cells) {
+      const dimension = normalizeDimensionKey(cell.dimension);
+      counts.set(dimension, (counts.get(dimension) ?? 0) + 1);
+      if (!expectedDimensions.has(dimension)) {
+        context.addIssue({
+          code: "custom",
+          message: `La dimensión "${cell.dimension}" no fue solicitada.`,
+          path: ["cells"],
+        });
+      }
+    }
+
+    for (const dimension of dimensions) {
+      const count = counts.get(normalizeDimensionKey(dimension)) ?? 0;
+      if (count === 0) {
+        context.addIssue({
+          code: "custom",
+          message: `Falta la dimensión "${dimension}".`,
+          path: ["cells"],
+        });
+      } else if (count > 1) {
+        context.addIssue({
+          code: "custom",
+          message: `La dimensión "${dimension}" aparece más de una vez.`,
+          path: ["cells"],
+        });
+      }
+    }
+  });
+}
+
+export const CellStatusSchema = z.enum([
+  "encontrado",
+  "parcial",
+  "no_encontrado",
+  "evidencia_no_verificada",
+]);
+
+export const MatrixCellSchema = z.object({
+  competitorId: z.string().uuid(),
+  dimension: z.string().trim().min(1).max(120),
+  value: z.string().max(5000),
+  sourceUrl: z.string().url().nullable(),
+  evidence: z.string().max(20_000).nullable(),
+  status: CellStatusSchema,
+  validationReason: z.string().max(500).nullable(),
+  fetchedAt: z.string().datetime(),
+  reviewedPages: z.array(
+    z.object({
+      url: z.string().url(),
+      fetchedAt: z.string().datetime(),
+    }),
+  ),
+});
+
+export const MatrixResponseSchema = z.object({
+  cells: z.array(MatrixCellSchema),
 });
 
 export const IntakeResponseSchema = z.object({
