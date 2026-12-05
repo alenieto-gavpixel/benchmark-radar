@@ -339,6 +339,50 @@ export const MatrixResponseSchema = z.object({
   cells: z.array(MatrixCellSchema),
 });
 
+export const InsightCitationSchema = z.object({
+  competitorId: z.string().uuid(),
+  dimension: z.string().trim().min(1).max(120),
+});
+
+export const InsightItemSchema = z.object({
+  text: z.string().trim().min(1).max(2000),
+  citations: z.array(InsightCitationSchema).min(1).max(20),
+});
+
+export const ClaudeInsightsSchema = z.object({
+  answerability: z.object({
+    status: z.enum(["sufficient", "insufficient"]),
+    explanation: z.string().trim().min(1).max(2000),
+    citations: z.array(InsightCitationSchema).min(1).max(20),
+  }),
+  findings: z.array(InsightItemSchema).max(20),
+  gaps: z.array(InsightItemSchema).max(20),
+  opportunities: z.array(InsightItemSchema).max(20),
+});
+
+const InsightItemDisplaySchema = InsightItemSchema.extend({
+  includesPartialEvidence: z.boolean(),
+});
+
+export const ProjectInsightsResponseSchema = z.object({
+  insights: z
+    .object({
+      answerability: z.object({
+        status: z.enum(["sufficient", "insufficient"]),
+        explanation: z.string(),
+        citations: z.array(InsightCitationSchema),
+        includesPartialEvidence: z.boolean(),
+      }),
+      findings: z.array(InsightItemDisplaySchema),
+      gaps: z.array(InsightItemDisplaySchema),
+      opportunities: z.array(InsightItemDisplaySchema),
+      generatedAt: z.string().datetime(),
+    })
+    .nullable(),
+  manualReview: z.array(MatrixCellSchema),
+  stale: z.boolean(),
+});
+
 export const IntakeResponseSchema = z.object({
   intake: IntakeSessionSchema,
 });

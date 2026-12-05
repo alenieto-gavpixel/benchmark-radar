@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   BriefSchema,
   CellStatusSchema,
+  ClaudeInsightsSchema,
   CompetitorSchema,
   IntakeSessionSchema,
   ProjectListItemSchema,
@@ -17,6 +18,8 @@ import {
   type Project,
   type ProjectListItem,
 } from "@/lib/schemas";
+
+type ClaudeInsights = z.infer<typeof ClaudeInsightsSchema>;
 
 const dataDirectory = path.join(process.cwd(), "data");
 const databasePath = path.join(dataDirectory, "radar.db");
@@ -87,7 +90,10 @@ database.exec(`
     projectId TEXT PRIMARY KEY,
     findings TEXT NOT NULL,
     gaps TEXT NOT NULL,
-    opportunities TEXT NOT NULL
+    opportunities TEXT NOT NULL,
+    answerability TEXT NOT NULL DEFAULT '{}',
+    inputHash TEXT NOT NULL DEFAULT '',
+    generatedAt TEXT NOT NULL DEFAULT ''
   );
 `);
 
@@ -99,6 +105,19 @@ if (!competitorColumns.some((column) => column.name === "canonicalWebsite")) {
 const pageColumns = database.pragma("table_info(Page)") as Array<{ name: string }>;
 if (!pageColumns.some((column) => column.name === "dimensions")) {
   database.exec("ALTER TABLE Page ADD COLUMN dimensions TEXT NOT NULL DEFAULT '[]'");
+}
+
+const insightsColumns = database.pragma("table_info(Insights)") as Array<{
+  name: string;
+}>;
+if (!insightsColumns.some((column) => column.name === "answerability")) {
+  database.exec("ALTER TABLE Insights ADD COLUMN answerability TEXT NOT NULL DEFAULT '{}'");
+}
+if (!insightsColumns.some((column) => column.name === "inputHash")) {
+  database.exec("ALTER TABLE Insights ADD COLUMN inputHash TEXT NOT NULL DEFAULT ''");
+}
+if (!insightsColumns.some((column) => column.name === "generatedAt")) {
+  database.exec("ALTER TABLE Insights ADD COLUMN generatedAt TEXT NOT NULL DEFAULT ''");
 }
 
 const cellColumns = database.pragma("table_info(Cell)") as Array<{
@@ -194,6 +213,20 @@ export type CellRecord = {
 };
 
 type CellDatabaseRow = Omit<CellRecord, "status"> & { status: string };
+
+export type SavedInsights = ClaudeInsights & {
+  inputHash: string;
+  generatedAt: string;
+};
+
+type InsightsDatabaseRow = {
+  findings: string;
+  gaps: string;
+  opportunities: string;
+  answerability: string;
+  inputHash: string;
+  generatedAt: string;
+};
 
 export function listProjects(): ProjectListItem[] {
   const rows = database
@@ -416,6 +449,62 @@ export function saveCells(cells: CellRecord[]): void {
   });
 
   save();
+}
+
+export function getInsights(projectId: string): SavedInsights | null {
+  const row = database
+    .prepare(
+      `SELECT findings, gaps, opportunities, answerability, inputHash, generatedAt
+      FROM Insights WHERE projectId = ?`,
+    )
+    .get(projectId) as InsightsDatabaseRow | undefined;
+
+  if (!row || !row.inputHash || !row.generatedAt || row.answerability === "{}") {
+    return null;
+  }
+
+  const insights = ClaudeInsightsSchema.parse({
+    findings: JSON.parse(row.findings),
+    gaps: JSON.parse(row.gaps),
+    opportunities: JSON.parse(row.opportunities),
+    answerability: JSON.parse(row.answerability),
+  });
+
+  return {
+    ...insights,
+    inputHash: row.inputHash,
+    generatedAt: row.generatedAt,
+  };
+}
+
+export function saveInsights(
+  projectId: string,
+  insights: ClaudeInsights,
+  inputHash: string,
+  generatedAt: string,
+): void {
+  database
+    .prepare(
+      `INSERT INTO Insights (
+        projectId, findings, gaps, opportunities, answerability, inputHash, generatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(projectId) DO UPDATE SET
+        findings = excluded.findings,
+        gaps = excluded.gaps,
+        opportunities = excluded.opportunities,
+        answerability = excluded.answerability,
+        inputHash = excluded.inputHash,
+        generatedAt = excluded.generatedAt`,
+    )
+    .run(
+      projectId,
+      JSON.stringify(insights.findings),
+      JSON.stringify(insights.gaps),
+      JSON.stringify(insights.opportunities),
+      JSON.stringify(insights.answerability),
+      inputHash,
+      generatedAt,
+    );
 }
 
 export function saveCachedPage(

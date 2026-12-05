@@ -9,6 +9,7 @@ import {
   MatrixCellSchema,
   MatrixResponseSchema,
   normalizeDimensionKey,
+  ProjectInsightsResponseSchema,
   ScrapeResearchResponseSchema,
   type Brief,
   type CachedPageSchema,
@@ -16,11 +17,17 @@ import {
   type MapCompetitorResultSchema,
   type ScrapePageResultSchema,
 } from "@/lib/schemas";
+import {
+  buildCsvExport,
+  buildMarkdownExport,
+  buildResearchExportFilename,
+} from "@/lib/research-export";
 
 type CachedPage = z.infer<typeof CachedPageSchema>;
 type MapCompetitorResult = z.infer<typeof MapCompetitorResultSchema>;
 type ScrapePageResult = z.infer<typeof ScrapePageResultSchema>;
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
+type ProjectInsightsResponse = z.infer<typeof ProjectInsightsResponseSchema>;
 type ScrapePageRequest = {
   competitorId: string;
   url: string;
@@ -334,11 +341,71 @@ function CandidateCard({
   );
 }
 
+function InsightReferences({
+  citations,
+  matrixCells,
+  competitors,
+}: {
+  citations: Array<{ competitorId: string; dimension: string }>;
+  matrixCells: MatrixCell[];
+  competitors: CompetitorInput[];
+}) {
+  const statusLabels: Record<MatrixCell["status"], string> = {
+    encontrado: "Encontrado",
+    parcial: "Parcial",
+    no_encontrado: "No encontrado",
+    evidencia_no_verificada: "Evidencia no verificada",
+  };
+
+  return (
+    <ul className="mt-2 space-y-1 text-xs text-zinc-700">
+      {citations.map((citation) => {
+        const cell = matrixCells.find(
+          (item) =>
+            item.competitorId === citation.competitorId &&
+            normalizeDimensionKey(item.dimension) ===
+              normalizeDimensionKey(citation.dimension),
+        );
+        const competitor = competitors.find(
+          (item) => item.id === citation.competitorId,
+        );
+        const urls = cell
+          ? cell.sourceUrl && cell.status !== "no_encontrado"
+            ? [cell.sourceUrl]
+            : cell.reviewedPages.map((page) => page.url)
+          : [];
+
+        return (
+          <li key={`${citation.competitorId}-${citation.dimension}`}>
+            <span>
+              {competitor?.name ?? "Competidor"} — {citation.dimension}
+              {cell ? ` · ${statusLabels[cell.status]}` : ""}
+            </span>
+            {urls.map((url) => (
+              <a
+                key={url}
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                className="ml-2 break-all text-emerald-800 underline"
+              >
+                Fuente
+              </a>
+            ))}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export default function ResearchPanel({
   projectId,
+  projectName,
   brief,
 }: {
   projectId: string;
+  projectName: string;
   brief: Brief;
 }) {
   const [competitors, setCompetitors] = useState<CompetitorInput[]>([]);
@@ -347,11 +414,17 @@ export default function ResearchPanel({
   const [scrapeResults, setScrapeResults] = useState<ScrapePageResult[]>([]);
   const [retryPages, setRetryPages] = useState<ScrapePageRequest[]>([]);
   const [matrixCells, setMatrixCells] = useState<MatrixCell[]>([]);
+  const [insightsState, setInsightsState] =
+    useState<ProjectInsightsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [insightsLoading, setInsightsLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  const [generatingInsights, setGeneratingInsights] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
   const [error, setError] = useState("");
   const [matrixError, setMatrixError] = useState("");
+  const [insightsError, setInsightsError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -406,6 +479,36 @@ export default function ResearchPanel({
     };
   }, [projectId]);
 
+  useEffect(() => {
+    let active = true;
+    void apiRequest(
+      `/api/projects/${projectId}/research/insights`,
+      ProjectInsightsResponseSchema,
+    )
+      .then((response) => {
+        if (active) {
+          setInsightsState(response);
+          setInsightsError("");
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setInsightsError(
+            errorText(cause, "No se pudieron cargar los insights guardados."),
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setInsightsLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [projectId, brief]);
+
   function updateCompetitor(index: number, field: "name" | "website", value: string) {
     setCompetitors((current) =>
       current.map((competitor, itemIndex) =>
@@ -437,7 +540,23 @@ export default function ResearchPanel({
       },
     );
     applySavedCompetitors(response);
+    await reloadProjectInsights();
     return response;
+  }
+
+  async function reloadProjectInsights() {
+    try {
+      const response = await apiRequest(
+        `/api/projects/${projectId}/research/insights`,
+        ProjectInsightsResponseSchema,
+      );
+      setInsightsState(response);
+      setInsightsError("");
+    } catch (cause) {
+      setInsightsError(
+        errorText(cause, "No se pudieron cargar los insights guardados."),
+      );
+    }
   }
 
   async function saveCompetitorChanges() {
@@ -606,6 +725,21 @@ export default function ResearchPanel({
       : 0;
   const extractionReady =
     expectedCallCount > 0 && competitorsWithPages === competitors.length;
+  const insightsMatrixReady =
+    expectedCallCount > 0 &&
+    competitors.every(
+      (competitor) =>
+        Boolean(competitor.id) &&
+        brief.dimensions.every((dimension) =>
+          matrixCells.some(
+            (cell) =>
+              cell.competitorId === competitor.id &&
+              normalizeDimensionKey(cell.dimension) ===
+                normalizeDimensionKey(dimension),
+          ),
+        ),
+    );
+  const currentInsights = insightsState?.insights ?? null;
   const competitorsMissingPages = competitors.filter(
     (competitor) =>
       !competitor.id ||
@@ -705,6 +839,112 @@ export default function ResearchPanel({
     await scrapePages(retryPages, false, true);
   }
 
+  async function generateInsights() {
+    if (matrixCells.length === 0) {
+      setInsightsError("Extrae la matriz antes de generar los insights.");
+      return;
+    }
+
+    setGeneratingInsights(true);
+    setInsightsError("");
+    try {
+      const response = await apiRequest(
+        `/api/projects/${projectId}/research/insights`,
+        ProjectInsightsResponseSchema,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true, expectedCalls: 1 }),
+        },
+      );
+      setInsightsState(response);
+    } catch (cause) {
+      setInsightsError(
+        errorText(cause, "No se pudieron generar los insights."),
+      );
+    } finally {
+      setGeneratingInsights(false);
+    }
+  }
+
+  function downloadResearchExport(format: "markdown" | "csv") {
+    const insights = insightsState?.insights;
+    if (!insights) {
+      setInsightsError("Genera insights actuales antes de exportar.");
+      return;
+    }
+
+    const exportData = {
+      projectName,
+      brief,
+      competitors: competitors.flatMap((competitor) =>
+        competitor.id ? [{ id: competitor.id, name: competitor.name }] : [],
+      ),
+      cells: matrixCells,
+      insights,
+      manualReview: insightsState.manualReview,
+    };
+    const isCsv = format === "csv";
+    const contents = isCsv
+      ? buildCsvExport(exportData)
+      : buildMarkdownExport(exportData);
+    const blob = new Blob([contents], {
+      type: isCsv ? "text/csv;charset=utf-8" : "text/markdown;charset=utf-8",
+    });
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = buildResearchExportFilename(
+      projectName,
+      isCsv ? "csv" : "md",
+    );
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+
+  async function downloadExcelExport() {
+    if (!insightsState?.insights) {
+      setInsightsError("Genera insights actuales antes de exportar.");
+      return;
+    }
+
+    setInsightsError("");
+    setExportingExcel(true);
+    try {
+      const response = await fetch(
+        `/api/projects/${projectId}/research/export`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) {
+        const payload: unknown = await response.json().catch(() => null);
+        const parsedError = ApiErrorSchema.safeParse(payload);
+        throw new Error(
+          parsedError.success
+            ? parsedError.data.error
+            : "No se pudo generar el archivo Excel.",
+        );
+      }
+
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = buildResearchExportFilename(projectName, "xlsx");
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (cause) {
+      setInsightsError(
+        errorText(cause, "No se pudo generar el archivo Excel."),
+      );
+    } finally {
+      setExportingExcel(false);
+    }
+  }
+
   async function extractMatrix(competitorId?: string) {
     const targetCompetitor = competitorId
       ? competitors.find((competitor) => competitor.id === competitorId)
@@ -741,6 +981,7 @@ export default function ResearchPanel({
         },
       );
       setMatrixCells(response.cells);
+      await reloadProjectInsights();
     } catch (cause) {
       setMatrixError(
         errorText(cause, "No se pudo extraer la matriz."),
@@ -1234,6 +1475,198 @@ export default function ResearchPanel({
                   </div>
                 )}
               </>
+            )}
+          </section>
+
+          <section className="mt-10 border-t border-zinc-200 pt-8">
+            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
+              Insights y exportación
+            </p>
+            <h4 className="mt-2 text-xl font-semibold text-zinc-950">
+              Respuesta basada en la matriz
+            </h4>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-600">
+              Claude analizará la pregunta de investigación y las celdas guardadas.
+              Antes de generar, confirma 1 llamada. Al recargar se reutiliza el
+              resultado; si cambia el brief o la matriz, quedará desactualizado.
+            </p>
+            {insightsError && (
+              <p
+                role="alert"
+                className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+              >
+                {insightsError}
+              </p>
+            )}
+            {insightsState?.stale && (
+              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                La matriz o el brief cambió desde que se generaron los insights.
+                Genera un resultado actualizado para volver a exportar.
+              </p>
+            )}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void generateInsights()}
+                disabled={
+                  insightsLoading ||
+                  generatingInsights ||
+                  !insightsMatrixReady
+                }
+                className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+              >
+                {insightsLoading
+                  ? "Cargando insights..."
+                  : generatingInsights
+                    ? "Generando..."
+                    : currentInsights
+                      ? "Re-generar insights (1 llamada a Claude)"
+                      : "Confirmar generación (1 llamada a Claude)"}
+              </button>
+              {currentInsights && !loading && matrixCells.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => downloadResearchExport("markdown")}
+                    disabled={generatingInsights}
+                    className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    Exportar Markdown
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadResearchExport("csv")}
+                    disabled={generatingInsights}
+                    className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    Exportar CSV (UTF-8)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadExcelExport()}
+                    disabled={generatingInsights || exportingExcel}
+                    className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                  >
+                    {exportingExcel ? "Generando Excel..." : "Exportar Excel"}
+                  </button>
+                </>
+              )}
+            </div>
+            {!insightsLoading && !insightsMatrixReady && (
+              <p className="mt-2 text-sm text-amber-800">
+                Guarda una celda para cada dimensión del brief y competidor antes
+                de generar insights.
+              </p>
+            )}
+
+            {currentInsights && (
+              <div className="mt-6 space-y-5">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                  <h5 className="font-semibold text-emerald-950">
+                    {currentInsights.answerability.status === "sufficient"
+                      ? "Evidencia suficiente para responder"
+                      : "Evidencia insuficiente para responder"}
+                  </h5>
+                  <p className="mt-2 text-sm leading-6 text-emerald-950">
+                    {currentInsights.answerability.explanation}
+                  </p>
+                  {currentInsights.answerability.includesPartialEvidence && (
+                    <p className="mt-2 text-sm font-medium text-amber-900">
+                      La respuesta se basa en una o más celdas con estado Parcial.
+                    </p>
+                  )}
+                  <InsightReferences
+                    citations={currentInsights.answerability.citations}
+                    matrixCells={matrixCells}
+                    competitors={competitors}
+                  />
+                </div>
+
+                {(
+                  [
+                    ["Hallazgos", currentInsights.findings],
+                    ["Brechas", currentInsights.gaps],
+                    ["Oportunidades", currentInsights.opportunities],
+                  ] as const
+                ).map(([heading, items]) => (
+                  <div key={heading}>
+                    <h5 className="font-semibold text-zinc-950">{heading}</h5>
+                    {items.length === 0 ? (
+                      <p className="mt-2 text-sm text-zinc-600">
+                        No hay elementos respaldados por la matriz.
+                      </p>
+                    ) : (
+                      <ul className="mt-2 space-y-3">
+                        {items.map((item, index) => (
+                          <li
+                            key={`${heading}-${index}`}
+                            className="rounded-xl border border-zinc-200 bg-white p-4"
+                          >
+                            <p className="text-sm leading-6 text-zinc-900">
+                              {item.text}
+                            </p>
+                            {item.includesPartialEvidence && (
+                              <p className="mt-2 text-sm font-medium text-amber-900">
+                                Este punto se basa en una o más celdas con estado
+                                Parcial.
+                              </p>
+                            )}
+                            <InsightReferences
+                              citations={item.citations}
+                              matrixCells={matrixCells}
+                              competitors={competitors}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+                <p className="text-xs text-zinc-500">
+                  Generado el{" "}
+                  {new Date(currentInsights.generatedAt).toLocaleString()}
+                </p>
+              </div>
+            )}
+
+            {insightsState && insightsState.manualReview.length > 0 && (
+              <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <h5 className="font-semibold text-amber-950">
+                  Validación manual ({insightsState.manualReview.length})
+                </h5>
+                <ul className="mt-3 space-y-3">
+                  {insightsState.manualReview.map((cell) => {
+                    const competitor = competitors.find(
+                      (item) => item.id === cell.competitorId,
+                    );
+                    return (
+                      <li
+                        key={`${cell.competitorId}-${cell.dimension}`}
+                        className="text-sm text-amber-950"
+                      >
+                        <p>
+                          <strong>{competitor?.name ?? "Competidor"}</strong> ·{" "}
+                          {cell.dimension} · {cell.status.replaceAll("_", " ")}
+                        </p>
+                        {cell.validationReason && (
+                          <p className="mt-1 text-xs">{cell.validationReason}</p>
+                        )}
+                        {cell.reviewedPages.map((page) => (
+                          <a
+                            key={page.url}
+                            href={page.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-1 block break-all text-xs text-emerald-900 underline"
+                          >
+                            {page.url}
+                          </a>
+                        ))}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
           </section>
         </>

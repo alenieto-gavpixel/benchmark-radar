@@ -90,6 +90,31 @@ marcadas como **Evidencia no verificada** con el motivo. Las celdas **No
 encontrado** se normalizan a ese valor, sin cita ni URL específica, y enlazan las
 páginas revisadas.
 
+## Parte 4: insights y exportación
+
+La sección de insights analiza la pregunta de investigación y la matriz guardada.
+Antes de generar, la interfaz indica que se hará una llamada a Claude y solicita
+confirmación. Cada hallazgo, brecha y oportunidad debe citar celdas por
+competidor y dimensión; el servidor valida esas referencias contra la matriz.
+Las citas a celdas **Parcial** se señalan explícitamente. Si la evidencia no
+alcanza para responder la pregunta, el resultado lo indica en vez de forzar una
+conclusión. La lista para validación manual se deriva de las celdas **No
+encontrado** y **Evidencia no verificada**.
+
+Los insights se guardan en SQLite y se reutilizan al recargar. Si cambia el brief
+o la matriz, se marca el resultado como desactualizado y se requiere una nueva
+confirmación para generarlo. Las exportaciones usan el nombre del proyecto y la
+fecha actual en el nombre del archivo. Markdown incluye la matriz, fuentes,
+fechas, insights y sus citas. CSV es una exportación simple de la matriz y lleva
+BOM UTF-8. Excel se genera en el servidor a partir de los datos guardados e
+incluye las hojas **Resumen**, **Comparativo**, **Hallazgos**, **Brechas**,
+**Oportunidades**, **Por validar** y **Detalle**. El resumen muestra la respuesta
+a la pregunta, una guía de lectura, los datos del proyecto, las fechas en hora
+de Colombia y el conteo por estado. El comparativo incluye los valores y la
+cobertura por competidor, con sus fuentes agrupadas por dimensión; las
+evidencias y la matriz completa se conservan en **Detalle**. Las URLs revisadas
+aparecen sin marcas de fecha.
+
 ## Persistencia
 
 SQLite se guarda en `/data/radar.db`. En EasyPanel monta un volumen persistente en `/data`.

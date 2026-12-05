@@ -892,6 +892,7 @@ export default function Dashboard() {
                   <ResearchPanel
                     key={`${detail.project.id}-${detail.brief.dimensions.join("|")}`}
                     projectId={detail.project.id}
+                    projectName={detail.project.name}
                     brief={detail.brief}
                   />
                 </>
