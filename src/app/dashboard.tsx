@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { z } from "zod";
+import ResearchPanel from "./research-panel";
 import {
   ApiErrorSchema,
   BriefResponseSchema,
@@ -880,13 +881,20 @@ export default function Dashboard() {
                 />
               )}
               {detail.intake?.status === "approved" && detail.brief && (
-                <BriefEditor
-                  key={`${detail.project.id}-approved`}
-                  brief={detail.brief}
-                  forceEdit={false}
-                  busy={busy}
-                  onSave={saveBrief}
-                />
+                <>
+                  <BriefEditor
+                    key={`${detail.project.id}-approved`}
+                    brief={detail.brief}
+                    forceEdit={false}
+                    busy={busy}
+                    onSave={saveBrief}
+                  />
+                  <ResearchPanel
+                    key={`${detail.project.id}-${detail.brief.dimensions.join("|")}`}
+                    projectId={detail.project.id}
+                    brief={detail.brief}
+                  />
+                </>
               )}
               {(!detail.intake || detail.intake.status === "started") && (
                 <IntakeForm

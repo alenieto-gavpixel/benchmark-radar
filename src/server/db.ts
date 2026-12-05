@@ -1,12 +1,16 @@
 import Database from "better-sqlite3";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
   BriefSchema,
+  CompetitorSchema,
   IntakeSessionSchema,
   ProjectListItemSchema,
   ProjectSchema,
   type Brief,
+  type Competitor,
+  type CompetitorInput,
   type IntakeSession,
   type Project,
   type ProjectListItem,
@@ -51,7 +55,8 @@ database.exec(`
     id TEXT PRIMARY KEY,
     projectId TEXT NOT NULL,
     name TEXT NOT NULL,
-    website TEXT NOT NULL
+    website TEXT NOT NULL,
+    canonicalWebsite TEXT
   );
 
   CREATE TABLE IF NOT EXISTS Page (
@@ -60,6 +65,7 @@ database.exec(`
     url TEXT NOT NULL,
     markdown TEXT NOT NULL,
     fetchedAt TEXT NOT NULL,
+    dimensions TEXT NOT NULL DEFAULT '[]',
     UNIQUE(competitorId, url)
   );
 
@@ -82,6 +88,16 @@ database.exec(`
   );
 `);
 
+const competitorColumns = database.pragma("table_info(Competitor)") as Array<{ name: string }>;
+if (!competitorColumns.some((column) => column.name === "canonicalWebsite")) {
+  database.exec("ALTER TABLE Competitor ADD COLUMN canonicalWebsite TEXT");
+}
+
+const pageColumns = database.pragma("table_info(Page)") as Array<{ name: string }>;
+if (!pageColumns.some((column) => column.name === "dimensions")) {
+  database.exec("ALTER TABLE Page ADD COLUMN dimensions TEXT NOT NULL DEFAULT '[]'");
+}
+
 type ProjectSummaryRow = {
   id: string;
   name: string;
@@ -100,6 +116,25 @@ type BriefRow = {
   ownPricing: string | null;
   dimensions: string;
   qa: string;
+};
+
+type CompetitorRow = {
+  id: string;
+  name: string;
+  website: string;
+  canonicalWebsite: string | null;
+};
+
+type CachedPageRow = {
+  competitorId: string;
+  url: string;
+  markdown: string;
+  fetchedAt: string;
+  dimensions: string[];
+};
+
+type CachedPageDatabaseRow = Omit<CachedPageRow, "dimensions"> & {
+  dimensions: string;
 };
 
 export function listProjects(): ProjectListItem[] {
@@ -138,6 +173,149 @@ export function createProject(project: Project): void {
   database
     .prepare("INSERT INTO Project (id, name, createdAt) VALUES (?, ?, ?)")
     .run(project.id, project.name, project.createdAt);
+}
+
+export function getCompetitors(projectId: string): Competitor[] {
+  const rows = database
+    .prepare(
+      "SELECT id, name, website, canonicalWebsite FROM Competitor WHERE projectId = ? ORDER BY rowid",
+    )
+    .all(projectId) as CompetitorRow[];
+
+  return rows.map((row) => CompetitorSchema.parse(row));
+}
+
+export function saveCompetitors(
+  projectId: string,
+  competitors: Array<CompetitorInput & { id: string }>,
+): void {
+  const save = database.transaction(() => {
+    const existing = database
+      .prepare("SELECT id, website FROM Competitor WHERE projectId = ?")
+      .all(projectId) as Array<{ id: string; website: string }>;
+    const existingById = new Map(existing.map((competitor) => [competitor.id, competitor]));
+    const submittedIds = new Set(competitors.map((competitor) => competitor.id));
+
+    for (const competitor of competitors) {
+      if (!existingById.has(competitor.id)) {
+        const owner = database
+          .prepare("SELECT projectId FROM Competitor WHERE id = ?")
+          .get(competitor.id) as { projectId: string } | undefined;
+        if (owner) {
+          throw new Error("La lista incluye un competidor que no pertenece a este proyecto.");
+        }
+      }
+    }
+
+    for (const oldCompetitor of existing) {
+      if (!submittedIds.has(oldCompetitor.id)) {
+        database.prepare("DELETE FROM Page WHERE competitorId = ?").run(oldCompetitor.id);
+        database.prepare("DELETE FROM Competitor WHERE id = ?").run(oldCompetitor.id);
+      }
+    }
+
+    for (const competitor of competitors) {
+      const oldCompetitor = existingById.get(competitor.id);
+      if (
+        oldCompetitor &&
+        new URL(oldCompetitor.website).hostname.replace(/^www\./i, "").toLowerCase() !==
+          new URL(competitor.website).hostname.replace(/^www\./i, "").toLowerCase()
+      ) {
+        database.prepare("DELETE FROM Page WHERE competitorId = ?").run(competitor.id);
+        database
+          .prepare("UPDATE Competitor SET canonicalWebsite = NULL WHERE id = ?")
+          .run(competitor.id);
+      }
+
+      database
+        .prepare(
+          `INSERT INTO Competitor (id, projectId, name, website, canonicalWebsite)
+          VALUES (?, ?, ?, ?, NULL)
+          ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            website = excluded.website`,
+        )
+        .run(competitor.id, projectId, competitor.name, competitor.website);
+    }
+  });
+
+  save();
+}
+
+export function setCompetitorCanonicalWebsite(
+  competitorId: string,
+  canonicalWebsite: string,
+): void {
+  database
+    .prepare("UPDATE Competitor SET canonicalWebsite = ? WHERE id = ?")
+    .run(canonicalWebsite, competitorId);
+}
+
+export function getCachedPages(projectId: string): Array<{
+  competitorId: string;
+  url: string;
+  dimensions: string[];
+  fetchedAt: string;
+  characterCount: number;
+}> {
+  const rows = database
+    .prepare(
+      `SELECT Page.competitorId, Page.url, Page.dimensions, Page.fetchedAt,
+        length(Page.markdown) AS characterCount
+      FROM Page
+      INNER JOIN Competitor ON Competitor.id = Page.competitorId
+      WHERE Competitor.projectId = ?
+      ORDER BY Page.fetchedAt DESC`,
+    )
+    .all(projectId) as Array<{
+    competitorId: string;
+    url: string;
+    dimensions: string;
+    fetchedAt: string;
+    characterCount: number;
+  }>;
+
+  return rows.map((row) => ({
+    ...row,
+    dimensions: JSON.parse(row.dimensions) as string[],
+  }));
+}
+
+export function getCachedPage(
+  competitorId: string,
+  url: string,
+): CachedPageRow | null {
+  const row = database
+    .prepare(
+      "SELECT competitorId, url, markdown, fetchedAt, dimensions FROM Page WHERE competitorId = ? AND url = ?",
+    )
+    .get(competitorId, url) as CachedPageDatabaseRow | undefined;
+
+  return row
+    ? { ...row, dimensions: JSON.parse(row.dimensions) as string[] }
+    : null;
+}
+
+export function saveCachedPage(
+  page: CachedPageRow,
+): void {
+  database
+    .prepare(
+      `INSERT INTO Page (id, competitorId, url, markdown, fetchedAt, dimensions)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(competitorId, url) DO UPDATE SET
+        markdown = excluded.markdown,
+        fetchedAt = excluded.fetchedAt,
+        dimensions = excluded.dimensions`,
+    )
+    .run(
+      randomUUID(),
+      page.competitorId,
+      page.url,
+      page.markdown,
+      page.fetchedAt,
+      JSON.stringify(page.dimensions),
+    );
 }
 
 export function getIntakeSession(projectId: string): IntakeSession | null {

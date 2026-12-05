@@ -39,6 +39,31 @@ La entrevista necesita `ANTHROPIC_API_KEY` y `ANTHROPIC_MODEL` configurados en
 `.env.local`. Las llamadas a Claude se ejecutan exclusivamente en rutas del
 servidor.
 
+## Parte 2: competidores y páginas
+
+Después de aprobar el brief, guarda entre 3 y 4 competidores con nombre y URL.
+Al mapearlos, Firecrawl recibe un límite de 150 URLs por sitio; el servidor
+acepta el dominio original, sus variantes con o sin `www`, sus subdominios y el
+dominio canónico cuando el sitio redirige a él; las rutas de idioma o país no
+alteran la validación del dominio. Descarta los demás resultados. Claude puede
+proponer hasta 5 páginas por competidor usando URLs, títulos y descripciones del
+map. Prioriza el idioma y mercado del brief, busca cobertura entre dimensiones
+distintas y evita páginas genéricas cuando hay fuentes más específicas. La
+interfaz muestra URLs recibidas/aceptadas y el motivo si no quedan URLs. El
+servidor verifica que cada URL propuesta aparezca en el map y que cada dimensión
+exista en el brief.
+
+Antes de leer páginas, revisa la selección, quita propuestas o agrega URLs
+manuales del mismo dominio y confirma el total. La interfaz informa el resultado
+por página, los caracteres obtenidos y alerta cuando hay menos de 500. Los
+markdown y sus fechas, dimensiones y URLs se guardan en SQLite. Una página
+guardada se reutiliza sin llamar a Firecrawl; el botón **Refrescar selección**
+fuerza una nueva lectura.
+
+El mapeo y el scrape usan `FIRECRAWL_API_KEY`; las propuestas usan
+`ANTHROPIC_API_KEY` y `ANTHROPIC_MODEL`. Estas llamadas ocurren solo en rutas del
+servidor.
+
 ## Persistencia
 
 SQLite se guarda en `/data/radar.db`. En EasyPanel monta un volumen persistente en `/data`.

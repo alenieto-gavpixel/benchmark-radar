@@ -156,6 +156,103 @@ export const ProjectDetailResponseSchema = z.object({
   brief: BriefSchema.nullable(),
 });
 
+export const CompetitorInputSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1, "Escribe el nombre del competidor.").max(200),
+  website: z.string().trim().url("Ingresa una URL válida.").max(2000),
+});
+
+export const CompetitorSchema = CompetitorInputSchema.extend({
+  id: z.string().uuid(),
+  canonicalWebsite: z.string().url().nullable(),
+});
+
+export const CachedPageSchema = z.object({
+  competitorId: z.string().uuid(),
+  url: z.string().url(),
+  dimensions: z.array(z.string().trim().min(1).max(120)),
+  fetchedAt: z.string().datetime(),
+  characterCount: z.number().int().nonnegative(),
+});
+
+export const CompetitorsResponseSchema = z.object({
+  competitors: z.array(CompetitorSchema).max(4),
+  cachedPages: z.array(CachedPageSchema),
+});
+
+export const SaveCompetitorsRequestSchema = z.object({
+  competitors: z.array(CompetitorInputSchema).max(4),
+}).superRefine(({ competitors }, context) => {
+  const ids = competitors.flatMap((competitor) => competitor.id ? [competitor.id] : []);
+  if (new Set(ids).size !== ids.length) {
+    context.addIssue({
+      code: "custom",
+      message: "No se puede repetir un competidor.",
+      path: ["competitors"],
+    });
+  }
+});
+
+export const ResearchPageSchema = z.object({
+  url: z.string().url().max(2000),
+  dimensions: z.array(z.string().trim().min(1).max(120)).min(1).max(20),
+});
+
+export const ClaudeCompetitorPagesSchema = z.object({
+  competitorId: z.string().uuid(),
+  pages: z.array(ResearchPageSchema).max(5),
+});
+
+export const ClaudePageProposalsSchema = z.object({
+  competitors: z.array(ClaudeCompetitorPagesSchema).max(4),
+});
+
+export const MapCompetitorResultSchema = z.object({
+  competitorId: z.string().uuid(),
+  canonicalWebsite: z.string().url(),
+  mapUrlCount: z.number().int().nonnegative(),
+  acceptedUrlCount: z.number().int().nonnegative(),
+  pages: z.array(ResearchPageSchema).max(5),
+  error: z.string().nullable(),
+});
+
+export const MapResearchResponseSchema = z.object({
+  competitors: z.array(MapCompetitorResultSchema).max(4),
+});
+
+export const ScrapePageRequestSchema = ResearchPageSchema.extend({
+  competitorId: z.string().uuid(),
+});
+
+export const ScrapeResearchRequestSchema = z.object({
+  pages: z.array(ScrapePageRequestSchema).min(1),
+  refresh: z.boolean().default(false),
+}).superRefine(({ pages }, context) => {
+  const keys = pages.map((page) => `${page.competitorId}\n${page.url}`);
+  if (new Set(keys).size !== keys.length) {
+    context.addIssue({
+      code: "custom",
+      message: "No se puede seleccionar dos veces la misma página.",
+      path: ["pages"],
+    });
+  }
+});
+
+export const ScrapePageResultSchema = z.object({
+  competitorId: z.string().uuid(),
+  url: z.string().url(),
+  status: z.enum(["OK", "ERROR"]),
+  cached: z.boolean(),
+  characterCount: z.number().int().nonnegative(),
+  shortContent: z.boolean(),
+  fetchedAt: z.string().datetime().nullable(),
+  error: z.string().nullable(),
+});
+
+export const ScrapeResearchResponseSchema = z.object({
+  results: z.array(ScrapePageResultSchema),
+});
+
 export const IntakeResponseSchema = z.object({
   intake: IntakeSessionSchema,
 });
@@ -175,3 +272,6 @@ export type FollowUpAnswerRequest = z.infer<typeof FollowUpAnswerRequestSchema>;
 export type ClarifyingQuestion = z.infer<typeof ClarifyingQuestionSchema>;
 export type Brief = z.infer<typeof BriefSchema>;
 export type IntakeSession = z.infer<typeof IntakeSessionSchema>;
+export type Competitor = z.infer<typeof CompetitorSchema>;
+export type CompetitorInput = z.infer<typeof CompetitorInputSchema>;
+export type ResearchPage = z.infer<typeof ResearchPageSchema>;
