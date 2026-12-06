@@ -1,9 +1,9 @@
 import Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { LoginAttemptStore } from "@/lib/auth";
+import { prepareDataDirectory } from "@/server/data-directory";
 import {
   BriefSchema,
   CellStatusSchema,
@@ -25,10 +25,8 @@ import { normalizeResearchLanguage } from "@/lib/language";
 
 type ClaudeInsights = z.infer<typeof ClaudeInsightsSchema>;
 
-const dataDirectory = path.join(process.cwd(), "data");
+const dataDirectory = prepareDataDirectory();
 const databasePath = path.join(dataDirectory, "radar.db");
-
-fs.mkdirSync(dataDirectory, { recursive: true });
 
 const database = new Database(databasePath);
 

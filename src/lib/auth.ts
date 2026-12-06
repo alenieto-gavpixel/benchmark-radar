@@ -155,8 +155,12 @@ export function decideAuthRequest(input: {
 }): AuthDecision {
   const isLoginPage = input.pathname === "/login";
   const isLoginApi = input.pathname === "/api/auth/login";
+  const isHealthApi = input.pathname === "/api/health";
   const isApi =
     input.pathname === "/api" || input.pathname.startsWith("/api/");
+  if (isHealthApi) {
+    return "allow";
+  }
   const environment = {
     APP_PASSWORD: withoutTrailingLineBreaks(input.environment.APP_PASSWORD),
     SESSION_SECRET: withoutTrailingLineBreaks(input.environment.SESSION_SECRET),

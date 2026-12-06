@@ -163,7 +163,31 @@ aparecen sin marcas de fecha.
 
 ## Persistencia
 
-SQLite se guarda en `/data/radar.db`. En EasyPanel monta un volumen persistente en `/data`.
+SQLite y las páginas guardadas se guardan en `DATA_DIR/radar.db`. En local,
+`DATA_DIR` por defecto es `./data`; el contenedor configura `DATA_DIR=/data`.
+
+## Despliegue en EasyPanel
+
+1. Crea una aplicación desde este repositorio de GitHub y selecciona construir
+   con el `Dockerfile` de la raíz.
+2. Configura estas variables en EasyPanel (no las agregues al repositorio ni a
+   la imagen):
+   - `ANTHROPIC_API_KEY`
+   - `ANTHROPIC_MODEL`
+   - `FIRECRAWL_API_KEY`
+   - `APP_PASSWORD`
+   - `SESSION_SECRET` (clave aleatoria de al menos 32 caracteres)
+3. Agrega un volumen persistente montado en `/data`. La imagen ejecuta la app
+   como usuario `node` (UID 1000) y prepara esa carpeta para escritura; asegura
+   que el volumen también permita escribir a ese usuario.
+4. Configura el puerto interno `3000`. El contenedor escucha en `0.0.0.0`; si
+   defines `PORT`, el servidor usa ese puerto.
+5. Asigna tu dominio a la aplicación y habilita HTTPS en EasyPanel. Para la
+   comprobación de disponibilidad, usa `GET /api/health`.
+
+El contexto de Docker excluye los archivos `.env*` y la carpeta de datos. Las
+claves se inyectan solo en tiempo de ejecución mediante las variables de
+EasyPanel.
 
 ## Scripts
 

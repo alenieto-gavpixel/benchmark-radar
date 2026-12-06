@@ -1,0 +1,11 @@
+.env*
+**/.env*
+.git
+.next
+**/.next
+node_modules
+**/node_modules
+data
+**/data
+coverage
+out

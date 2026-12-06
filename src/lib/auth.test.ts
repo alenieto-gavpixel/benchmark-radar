@@ -90,6 +90,18 @@ describe("app authentication", () => {
     expect(pageResponse.headers.get("location")).toBe("http://localhost/login");
   });
 
+  it("allows the public health endpoint without opening other APIs", async () => {
+    const healthResponse = proxy(
+      new NextRequest("http://localhost/api/health"),
+    );
+    const projectsResponse = proxy(
+      new NextRequest("http://localhost/api/projects"),
+    );
+
+    expect(healthResponse.status).toBe(200);
+    expect(projectsResponse.status).toBe(401);
+  });
+
   it("rejects an incorrect password", () => {
     expect(
       checkPasswordAttempt({
