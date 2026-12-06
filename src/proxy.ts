@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   AUTH_SESSION_COOKIE,
   decideAuthRequest,
+  readRuntimeAuthEnvironment,
 } from "@/lib/auth";
 
 const SESSION_CONFIGURATION_MESSAGE =
@@ -13,10 +14,7 @@ export function proxy(request: NextRequest): Response {
   const decision = decideAuthRequest({
     pathname: request.nextUrl.pathname,
     sessionToken: request.cookies.get(AUTH_SESSION_COOKIE)?.value,
-    environment: {
-      APP_PASSWORD: process.env.APP_PASSWORD,
-      SESSION_SECRET: process.env.SESSION_SECRET,
-    },
+    environment: readRuntimeAuthEnvironment(),
   });
 
   if (decision === "allow") {

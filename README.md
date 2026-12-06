@@ -56,6 +56,9 @@ dura 7 días y se guarda en una cookie firmada, `httpOnly`, `sameSite=strict` y
 dirección, el ingreso se bloquea durante 15 minutos. El contador guarda una
 huella de la dirección, no la IP en claro.
 
+En local, puedes restablecer el contador de intentos fallidos con
+`npm run reset-login-attempts`.
+
 En EasyPanel, mantén la app detrás del proxy y no expongas directamente el
 puerto de Next.js. Configura el proxy para establecer o reemplazar
 `X-Forwarded-For`; en producción el servidor usa su primer valor solo para el

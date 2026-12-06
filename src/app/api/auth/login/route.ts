@@ -6,6 +6,7 @@ import {
   checkPasswordAttempt,
   createSessionToken,
   getAuthConfigurationError,
+  readRuntimeAuthEnvironment,
   resolveClientAddress,
 } from "@/lib/auth";
 import { loginAttemptStore } from "@/server/db";
@@ -18,10 +19,7 @@ const AUTH_CONFIGURATION_MESSAGE =
   "La protección no está configurada. Define APP_PASSWORD y un SESSION_SECRET aleatorio de al menos 32 caracteres.";
 
 export async function POST(request: Request): Promise<Response> {
-  const environment = {
-    APP_PASSWORD: process.env.APP_PASSWORD,
-    SESSION_SECRET: process.env.SESSION_SECRET,
-  };
+  const environment = readRuntimeAuthEnvironment();
   if (getAuthConfigurationError(environment)) {
     return Response.json(
       { error: AUTH_CONFIGURATION_MESSAGE },

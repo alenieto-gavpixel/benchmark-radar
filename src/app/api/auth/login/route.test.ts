@@ -83,6 +83,15 @@ describe("POST /api/auth/login", () => {
     expect(state.attempts).toHaveLength(0);
   });
 
+  it("accepts the configured password when Windows line endings follow it", async () => {
+    process.env.APP_PASSWORD = `${password}\r\n`;
+
+    const response = await POST(loginRequest(password));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.has("set-cookie")).toBe(true);
+  });
+
   it("marks the session cookie Secure in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
     const response = await POST(loginRequest(password));

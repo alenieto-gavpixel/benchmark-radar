@@ -8,6 +8,7 @@ import {
   createSessionToken,
   decideAuthRequest,
   getAuthConfigurationError,
+  readRuntimeAuthEnvironment,
   resolveClientAddress,
   verifySessionToken,
   type LoginAttemptStore,
@@ -132,6 +133,19 @@ describe("app authentication", () => {
         now,
       }),
     ).toBe("allow");
+  });
+
+  it("reads current runtime credentials and ignores only trailing Windows line endings", () => {
+    process.env.APP_PASSWORD = `${password}\r\n`;
+    process.env.SESSION_SECRET = `${secret}\r`;
+
+    expect(readRuntimeAuthEnvironment()).toEqual({
+      APP_PASSWORD: password,
+      SESSION_SECRET: secret,
+    });
+
+    process.env.APP_PASSWORD = ` ${password} `;
+    expect(readRuntimeAuthEnvironment().APP_PASSWORD).toBe(` ${password} `);
   });
 
   it("limits an address after five failures and reopens the window after fifteen minutes", () => {

@@ -30,15 +30,28 @@ export type AuthDecision =
   | "unauthorized"
   | "misconfigured";
 
+function withoutTrailingLineBreaks(value: string | undefined): string | undefined {
+  return value?.replace(/[\r\n]+$/u, "");
+}
+
+export function readRuntimeAuthEnvironment(): AuthEnvironment {
+  return {
+    APP_PASSWORD: withoutTrailingLineBreaks(process.env.APP_PASSWORD),
+    SESSION_SECRET: withoutTrailingLineBreaks(process.env.SESSION_SECRET),
+  };
+}
+
 export function getAuthConfigurationError(
   environment: AuthEnvironment,
 ): "missing_password" | "invalid_session_secret" | null {
-  if (!environment.APP_PASSWORD) {
+  const appPassword = withoutTrailingLineBreaks(environment.APP_PASSWORD);
+  const sessionSecret = withoutTrailingLineBreaks(environment.SESSION_SECRET);
+  if (!appPassword) {
     return "missing_password";
   }
   if (
-    !environment.SESSION_SECRET ||
-    Array.from(environment.SESSION_SECRET).length < SESSION_SECRET_MIN_LENGTH
+    !sessionSecret ||
+    Array.from(sessionSecret).length < SESSION_SECRET_MIN_LENGTH
   ) {
     return "invalid_session_secret";
   }
@@ -46,8 +59,12 @@ export function getAuthConfigurationError(
 }
 
 export function verifyPassword(candidate: string, expected: string): boolean {
-  const candidateDigest = createHash("sha256").update(candidate, "utf8").digest();
-  const expectedDigest = createHash("sha256").update(expected, "utf8").digest();
+  const candidateDigest = createHash("sha256")
+    .update(withoutTrailingLineBreaks(candidate) ?? "", "utf8")
+    .digest();
+  const expectedDigest = createHash("sha256")
+    .update(withoutTrailingLineBreaks(expected) ?? "", "utf8")
+    .digest();
   return timingSafeEqual(candidateDigest, expectedDigest);
 }
 
@@ -59,7 +76,8 @@ export function createSessionToken(
   secret: string,
   now = Date.now(),
 ): string {
-  if (Array.from(secret).length < SESSION_SECRET_MIN_LENGTH) {
+  const sessionSecret = withoutTrailingLineBreaks(secret) ?? "";
+  if (Array.from(sessionSecret).length < SESSION_SECRET_MIN_LENGTH) {
     throw new Error("SESSION_SECRET debe tener al menos 32 caracteres.");
   }
   const issuedAt = Math.floor(now / 1000);
@@ -70,7 +88,7 @@ export function createSessionToken(
       expiresAt: issuedAt + AUTH_SESSION_TTL_SECONDS,
     }),
   ).toString("base64url");
-  const signature = sessionSignature(payload, secret);
+  const signature = sessionSignature(payload, sessionSecret);
   return `${payload}.${signature.toString("base64url")}`;
 }
 
@@ -79,10 +97,11 @@ export function verifySessionToken(
   secret: string | undefined,
   now = Date.now(),
 ): boolean {
+  const sessionSecret = withoutTrailingLineBreaks(secret);
   if (
     !token ||
-    !secret ||
-    Array.from(secret).length < SESSION_SECRET_MIN_LENGTH ||
+    !sessionSecret ||
+    Array.from(sessionSecret).length < SESSION_SECRET_MIN_LENGTH ||
     token.length > 512
   ) {
     return false;
@@ -104,7 +123,7 @@ export function verifySessionToken(
     return false;
   }
 
-  const expectedSignature = sessionSignature(encodedPayload, secret);
+  const expectedSignature = sessionSignature(encodedPayload, sessionSecret);
   if (
     actualSignature.length !== expectedSignature.length ||
     !timingSafeEqual(actualSignature, expectedSignature)
@@ -138,7 +157,11 @@ export function decideAuthRequest(input: {
   const isLoginApi = input.pathname === "/api/auth/login";
   const isApi =
     input.pathname === "/api" || input.pathname.startsWith("/api/");
-  const configurationError = getAuthConfigurationError(input.environment);
+  const environment = {
+    APP_PASSWORD: withoutTrailingLineBreaks(input.environment.APP_PASSWORD),
+    SESSION_SECRET: withoutTrailingLineBreaks(input.environment.SESSION_SECRET),
+  };
+  const configurationError = getAuthConfigurationError(environment);
 
   if (isLoginPage || isLoginApi) {
     if (configurationError || isLoginApi) {
@@ -146,7 +169,7 @@ export function decideAuthRequest(input: {
     }
     return verifySessionToken(
       input.sessionToken,
-      input.environment.SESSION_SECRET,
+      environment.SESSION_SECRET,
       input.now,
     )
       ? "redirect_to_home"
@@ -160,7 +183,7 @@ export function decideAuthRequest(input: {
   if (
     verifySessionToken(
       input.sessionToken,
-      input.environment.SESSION_SECRET,
+      environment.SESSION_SECRET,
       input.now,
     )
   ) {
@@ -194,7 +217,8 @@ export function checkPasswordAttempt(input: {
   now?: number;
 }): "authenticated" | "invalid_password" | "rate_limited" {
   const now = input.now ?? Date.now();
-  const addressKey = createHmac("sha256", input.sessionSecret)
+  const sessionSecret = withoutTrailingLineBreaks(input.sessionSecret) ?? "";
+  const addressKey = createHmac("sha256", sessionSecret)
     .update(input.address)
     .digest("hex");
   const failures = input.store.countFailures(
