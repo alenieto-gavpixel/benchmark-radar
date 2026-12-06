@@ -30,6 +30,7 @@ export function I18nProvider({
   const [locale, setLocaleState] = useState(initialLocale);
   useEffect(() => {
     document.documentElement.lang = locale;
+    document.title = translate(locale, "brand");
   }, [locale]);
   const setLocale = useCallback((nextLocale: AppLocale) => {
     const secure = window.location.protocol === "https:" ? "; Secure" : "";

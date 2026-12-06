@@ -2,7 +2,7 @@ import type { AppLocale } from "@/lib/language";
 
 const spanish = {
   languageSelector: "Idioma de la interfaz",
-  brand: "Radar de competencia",
+  brand: "Ojo de Detective",
   loginTitle: "Ingresa a tu espacio",
   loginDescription: "Usa la contraseña de acceso para continuar.",
   loginPasswordLabel: "Contraseña",
@@ -130,7 +130,7 @@ const spanish = {
   awaitingApproval: "Plan pendiente de aprobación",
   interviewInProgressShort: "Entrevista en curso",
   interviewStartedShort: "Entrevista iniciada",
-  radarBrand: "Radar de competencia",
+  radarBrand: "Ojo de Detective",
   projectName: "Nombre del proyecto",
   projectsPlural: "proyectos",
   projectsSingular: "proyecto",
@@ -410,7 +410,7 @@ const spanish = {
 
 const english: Record<keyof typeof spanish, string> = {
   languageSelector: "Interface language",
-  brand: "Competitive radar",
+  brand: "Detective Eye",
   loginTitle: "Sign in to your workspace",
   loginDescription: "Enter the access password to continue.",
   loginPasswordLabel: "Password",
@@ -538,7 +538,7 @@ const english: Record<keyof typeof spanish, string> = {
   awaitingApproval: "Plan pending approval",
   interviewInProgressShort: "Interview in progress",
   interviewStartedShort: "Interview started",
-  radarBrand: "Competitive radar",
+  radarBrand: "Detective Eye",
   projectName: "Project name",
   projectsPlural: "projects",
   projectsSingular: "project",

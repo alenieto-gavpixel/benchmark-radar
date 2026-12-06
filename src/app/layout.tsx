@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense, type ReactNode } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import { getRequestLocale } from "@/i18n/server";
+import { translate } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import "./globals.css";
 
@@ -15,10 +16,13 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: "Radar de competencia",
-  description: "Benchmarks trazables basados en fuentes públicas",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = await getRequestLocale();
+  return {
+    title: translate(locale, "brand"),
+    description: "Benchmarks trazables basados en fuentes públicas",
+  };
+}
 
 async function RequestLocaleProvider({ children }: { children: ReactNode }) {
   const locale = await getRequestLocale();
