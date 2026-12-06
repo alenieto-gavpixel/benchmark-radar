@@ -37,9 +37,30 @@ esos lugares.
 | `ANTHROPIC_API_KEY` | Claude API |
 | `ANTHROPIC_MODEL` | Modelo de Claude |
 | `FIRECRAWL_API_KEY` | Map y scrape de sitios |
-| `APP_PASSWORD` | Proteccion simple de despliegue |
+| `APP_PASSWORD` | Contraseña de acceso a la app |
+| `SESSION_SECRET` | Clave aleatoria para firmar las sesiones (mínimo 32 caracteres) |
 
 Las claves nunca llegan al navegador ni se guardan en el repositorio.
+La aplicación falla cerrada si falta `APP_PASSWORD` o `SESSION_SECRET`, o si
+`SESSION_SECRET` tiene menos de 32 caracteres. Para generar una clave local,
+ejecuta:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+Copia el resultado en `SESSION_SECRET` de `.env.local`; no lo compartas ni lo
+subas al repositorio. La pantalla de ingreso admite español e inglés. La sesión
+dura 7 días y se guarda en una cookie firmada, `httpOnly`, `sameSite=strict` y
+`secure` en producción. Tras cinco contraseñas incorrectas desde una misma
+dirección, el ingreso se bloquea durante 15 minutos. El contador guarda una
+huella de la dirección, no la IP en claro.
+
+En EasyPanel, mantén la app detrás del proxy y no expongas directamente el
+puerto de Next.js. Configura el proxy para establecer o reemplazar
+`X-Forwarded-For`; en producción el servidor usa su primer valor solo para el
+límite de intentos, nunca para autorizar el acceso. En desarrollo local Next.js
+provee la dirección de la conexión directa cuando no se envía esa cabecera.
 
 ## Parte 1: proyectos y plan de investigación
 

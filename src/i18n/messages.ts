@@ -3,6 +3,21 @@ import type { AppLocale } from "@/lib/language";
 const spanish = {
   languageSelector: "Idioma de la interfaz",
   brand: "Radar de competencia",
+  loginTitle: "Ingresa a tu espacio",
+  loginDescription: "Usa la contraseña de acceso para continuar.",
+  loginPasswordLabel: "Contraseña",
+  loginButton: "Ingresar",
+  loginSubmitting: "Verificando...",
+  loginInvalidPassword: "La contraseña no es correcta.",
+  loginRateLimited:
+    "Se alcanzó el límite de intentos. Espera 15 minutos antes de volver a probar.",
+  loginRequestError: "No se pudo iniciar sesión. Inténtalo de nuevo.",
+  authConfigurationError:
+    "La protección no está configurada. Define APP_PASSWORD y SESSION_SECRET (mínimo 32 caracteres aleatorios) en las variables de entorno.",
+  loginRequired: "Inicia sesión para continuar.",
+  logout: "Cerrar sesión",
+  loggingOut: "Cerrando sesión...",
+  logoutError: "No se pudo cerrar la sesión. Inténtalo de nuevo.",
   homeTitle: "Decisiones de producto con evidencia, no con suposiciones.",
   homeDescription:
     "Investiga a tu competencia en sus fuentes públicas y obtén una matriz comparativa donde cada dato tiene su cita y su enlace.",
@@ -396,6 +411,21 @@ const spanish = {
 const english: Record<keyof typeof spanish, string> = {
   languageSelector: "Interface language",
   brand: "Competitive radar",
+  loginTitle: "Sign in to your workspace",
+  loginDescription: "Enter the access password to continue.",
+  loginPasswordLabel: "Password",
+  loginButton: "Sign in",
+  loginSubmitting: "Verifying...",
+  loginInvalidPassword: "The password is incorrect.",
+  loginRateLimited:
+    "The attempt limit was reached. Wait 15 minutes before trying again.",
+  loginRequestError: "Could not sign in. Please try again.",
+  authConfigurationError:
+    "App protection is not configured. Set APP_PASSWORD and SESSION_SECRET (at least 32 random characters) in the environment variables.",
+  loginRequired: "Sign in to continue.",
+  logout: "Sign out",
+  loggingOut: "Signing out...",
+  logoutError: "Could not sign out. Please try again.",
   homeTitle: "Product decisions backed by evidence, not guesses.",
   homeDescription:
     "Research your competitors from their public sources and get a comparison matrix where every data point has its quote and link.",
@@ -804,6 +834,9 @@ export function translateServerMessage(
   message: string,
 ): string {
   const messagesBySpanishText: Record<string, MessageKey> = {
+    "Inicia sesión para continuar.": "loginRequired",
+    "La protección no está configurada. Define APP_PASSWORD y un SESSION_SECRET aleatorio de al menos 32 caracteres.":
+      "authConfigurationError",
     "El servidor devolvió una respuesta inválida.": "invalidServerResponse",
     "No se pudo completar la solicitud.": "requestFailed",
     "No se encontró el proyecto.": "noProjectFound",

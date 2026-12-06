@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { useI18n } from "@/i18n/provider";
 import { translate, translateServerMessage } from "@/i18n/messages";
@@ -671,6 +672,7 @@ function BriefFact({ label, value }: { label: string; value: string }) {
 
 export default function Dashboard() {
   const { locale, setLocale, t } = useI18n();
+  const router = useRouter();
   const [projects, setProjects] = useState<ProjectListItem[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [detail, setDetail] = useState<{
@@ -682,6 +684,7 @@ export default function Dashboard() {
   const [creating, setCreating] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState("");
   const [projectDialog, setProjectDialog] = useState<
     { kind: "rename" | "delete"; projectId: string; name: string } | null
@@ -719,6 +722,21 @@ export default function Dashboard() {
 
   async function reloadProjects() {
     setProjects(await fetchProjects(locale));
+  }
+
+  async function logout() {
+    setLoggingOut(true);
+    setError("");
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) {
+        throw new Error(t("logoutError"));
+      }
+      router.replace("/login");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("logoutError"));
+      setLoggingOut(false);
+    }
   }
 
   async function createNewProject(event: React.FormEvent<HTMLFormElement>) {
@@ -1008,6 +1026,14 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void logout()}
+            disabled={loggingOut}
+            className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-wait disabled:opacity-60"
+          >
+            {loggingOut ? t("loggingOut") : t("logout")}
+          </button>
           <div
             role="group"
             aria-label={t("languageSelector")}

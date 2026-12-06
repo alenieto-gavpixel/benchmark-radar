@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import type { LoginAttemptStore } from "@/lib/auth";
 import {
   BriefSchema,
   CellStatusSchema,
@@ -99,6 +100,13 @@ database.exec(`
     inputHash TEXT NOT NULL DEFAULT '',
     generatedAt TEXT NOT NULL DEFAULT ''
   );
+
+  CREATE TABLE IF NOT EXISTS AuthLoginAttempt (
+    addressHash TEXT NOT NULL,
+    attemptedAt INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS AuthLoginAttempt_address_time_idx
+    ON AuthLoginAttempt(addressHash, attemptedAt);
 `);
 
 const competitorColumns = database.pragma("table_info(Competitor)") as Array<{ name: string }>;
@@ -762,6 +770,32 @@ export function saveIntakeSession(session: IntakeSession): void {
       session.updatedAt,
     );
 }
+
+export const loginAttemptStore: LoginAttemptStore = {
+    countFailures(addressHash, since) {
+      database
+        .prepare("DELETE FROM AuthLoginAttempt WHERE attemptedAt <= ?")
+        .run(since);
+      const row = database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM AuthLoginAttempt WHERE addressHash = ? AND attemptedAt > ?",
+        )
+        .get(addressHash, since) as { count: number };
+      return row.count;
+    },
+    recordFailure(addressHash, attemptedAt) {
+      database
+        .prepare(
+          "INSERT INTO AuthLoginAttempt (addressHash, attemptedAt) VALUES (?, ?)",
+        )
+        .run(addressHash, attemptedAt);
+    },
+    clearFailures(addressHash) {
+      database
+        .prepare("DELETE FROM AuthLoginAttempt WHERE addressHash = ?")
+        .run(addressHash);
+    },
+};
 
 export function getBrief(projectId: string): Brief | null {
   const row = database
