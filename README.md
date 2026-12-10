@@ -1,6 +1,10 @@
 # Benchmark Radar («Ojo de Detective»)
 
-Aplicación para realizar benchmarks de competencia con evidencia verificable.
+Aplicación para investigar entre tres y cuatro competidores a partir de sus
+sitios públicos. Una entrevista define la pregunta de investigación y los
+aspectos a comparar; la matriz resultante muestra fuentes y evidencias, y se
+puede exportar en Markdown, CSV o Excel. La interfaz está disponible en español
+e inglés.
 
 ## Desarrollo local
 
@@ -12,6 +16,9 @@ Repositorio: https://github.com/alenieto-gavpixel/benchmark-radar.
 - Node.js 26 (incluye npm).
 - Visual Studio Build Tools con la carga de trabajo **Desktop development with C++**.
 - Python 3, necesario junto con las herramientas de C++ para compilar `better-sqlite3`.
+- Acceso a la API de Anthropic y a Firecrawl. Para sugerir competidores, la
+  herramienta de búsqueda web debe estar habilitada en la consola de Anthropic
+  de la organización.
 
 En PowerShell, instala las herramientas con `winget`:
 
@@ -66,13 +73,22 @@ npm run dev
 Abre http://localhost:3000. Si ese puerto está ocupado, Next.js usa el siguiente
 disponible (por ejemplo, 3001): utiliza la dirección que muestra la terminal.
 
+Ejecuta las pruebas con la red bloqueada y respuestas simuladas, sin hacer
+solicitudes reales, ni siquiera con claves ficticias. `npm test` por sí solo no
+bloquea la red: configura el aislamiento antes de ejecutarlo.
+
 ```powershell
 npm test
 ```
 
-Las pruebas usan respuestas simuladas y no llaman a Claude ni a Firecrawl.
 Para desbloquear el ingreso en local tras demasiados intentos fallidos, ejecuta
 `npm run reset-login-attempts`.
+
+No ejecutes `npm run build` mientras `npm run dev` use la misma carpeta del
+proyecto: ambos comparten `.next`. Si aparecen errores de hidratación o
+**Internal Server Error** tras cambios, detén la app de este repositorio,
+elimina su carpeta `.next` y vuelve a iniciarla. Si un agente realiza estas
+acciones, debe pedir permiso antes de detener la app o borrar la carpeta.
 
 La interfaz permite cambiar entre español e inglés desde el selector superior;
 la elección se conserva en una cookie. El idioma de la investigación se elige
@@ -85,19 +101,27 @@ esos lugares.
 
 Tras aprobar el plan puedes solicitar sugerencias de competidores. Antes de
 buscar se muestra el costo máximo: un análisis con IA y hasta cinco búsquedas
-web de Anthropic, que pueden generar costos adicionales. Se buscan entre seis y
-ocho candidatos cuando existan fuentes suficientes, mediante consultas variadas;
-una misma fuente pública puede respaldar varios candidatos. Las sugerencias deben
-ser revisadas y se guardan solo al confirmar entre tres y cuatro competidores. Los competidores de
-la entrevista son opcionales y aparecen primero. Para invitados, esta acción
-consume un análisis con IA y no descuenta páginas.
+web mediante la herramienta `web_search` de Anthropic, que pueden generar costos
+adicionales. Claude busca entre seis y ocho candidatos cuando existan fuentes
+suficientes, mediante consultas variadas y una mezcla de líderes, alternativas
+populares y nichos relevantes; una misma fuente pública puede respaldar varios
+candidatos. Cada sugerencia incluye nombre, URL oficial, motivo,
+tipo directo o indirecto y enlace a la fuente. Se guardan solo al confirmar
+entre tres y cuatro competidores. Los competidores de la entrevista son
+opcionales, aparecen primero y se identifican como «Tuyo». Para invitados,
+esta acción consume un análisis con IA y no descuenta páginas.
 
-Si falla la sugerencia, la interfaz indica la etapa. El registro del servidor
+El servidor exige que la URL de la fuente aparezca en los resultados o citas de
+esa llamada, comprueba que el sitio oficial sea público y responda, y elimina
+duplicados por nombre o dominio, incluidos los de la entrevista. Acepta IPv4 e
+IPv6 públicas y bloquea direcciones privadas o locales. Si falla la sugerencia,
+la interfaz indica la etapa. El registro del servidor
 incluye el estado HTTP y los detalles de respuesta disponibles, con credenciales
 y encabezados sensibles ocultos. La verificación fallida de un sitio descarta
 ese candidato sin detener los demás; la interfaz muestra el motivo de cada
-descarte. Se aceptan sitios públicos IPv4 o IPv6 y respuestas que requieren
-autenticación o limitan el acceso, siempre que el sitio responda.
+descarte. Se aceptan respuestas que requieren autenticación o limitan el acceso,
+siempre que el sitio responda. Firecrawl no interviene en las sugerencias: se
+usa después para mapear sitios y leer páginas.
 
 ## Variables de entorno
 
@@ -145,6 +169,10 @@ función se atribuyen a la dueña.
 Los límites son compartidos por el acceso invitado y se reinician a medianoche
 en `America/Bogota`. Un proyecto usa aproximadamente 10–14 análisis con IA,
 aunque la cantidad varía según las repreguntas, competidores y reintentos.
+Para orientar el presupuesto de unos dos proyectos diarios se recomienda
+configurar `GUEST_DAILY_AI_LIMIT=30` y `GUEST_DAILY_PAGE_LIMIT=40`; no es una
+garantía, pues el consumo real depende de las acciones realizadas. Si no se
+configuran, los valores predeterminados siguen siendo 20 y 40, respectivamente.
 Para ajustar los cupos, cambia `GUEST_DAILY_AI_LIMIT` y
 `GUEST_DAILY_PAGE_LIMIT` en el entorno y reinicia o implementa de nuevo la
 aplicación. Los valores vacíos o ausentes usan los predeterminados; configura
@@ -169,6 +197,11 @@ obligatoria. Claude puede hacer hasta tres rondas de aclaraciones y, al terminar
 presenta un plan de investigación editable para aprobar. El plan aprobado queda
 asociado al proyecto y se puede revisar o editar después.
 
+El listado de proyectos incluye la etapa actual para la barra de progreso del
+dashboard: entrevista, plan, competidores, páginas, matriz o insights. La etapa
+de insights indica que la matriz está completa; no implica que los hallazgos ya
+se hayan generado. «En curso» cuenta los proyectos iniciados sin matriz completa.
+
 La entrevista necesita `ANTHROPIC_API_KEY` y `ANTHROPIC_MODEL` configurados en
 `.env.local`. Las llamadas a Claude se ejecutan exclusivamente en rutas del
 servidor.
@@ -177,8 +210,9 @@ servidor.
 
 Después de aprobar el plan, guarda entre 3 y 4 competidores con nombre y URL.
 Si aún no has guardado competidores, la app precarga hasta los primeros 4 de la
-respuesta de la entrevista, sin usar IA. Revisa los nombres y completa las URL
-que falten; la lista solo se guarda al pulsar **Guardar competidores**.
+respuesta opcional de la entrevista, sin usar IA, y los marca como «Tuyo».
+También puedes solicitar sugerencias con fuente. Revisa los nombres y completa
+las URL que falten; la lista solo se guarda al confirmar la selección.
 Escribe un competidor por línea, por ejemplo `Nombre — https://ejemplo.com`;
 también puedes separar nombre y URL con ` - ` o `:`. Si solo escribes la URL,
 se usa el dominio como nombre provisional. Sin una URL válida, un guion sin
@@ -269,6 +303,14 @@ aparecen sin marcas de fecha.
 SQLite y las páginas guardadas se guardan en `DATA_DIR/radar.db`. En local,
 `DATA_DIR` por defecto es `./data`; el contenedor configura `DATA_DIR=/data`.
 
+## Diseño y contribuciones visuales
+
+Los tokens de color y los estilos compartidos están en `src/app/globals.css`;
+Geist se carga con `next/font` en `src/app/layout.tsx`. El login tiene un tema
+oscuro con panel de vidrio y el interior usa un tema claro cálido. En cambios
+exclusivamente visuales, conserva el flujo y no modifiques `src/app/api`,
+`src/lib` ni las validaciones.
+
 ## Despliegue en EasyPanel
 
 1. Crea una aplicación con GitHub como fuente, selecciona este repositorio y
@@ -285,6 +327,8 @@ SQLite y las páginas guardadas se guardan en `DATA_DIR/radar.db`. En local,
    - `GUEST_DAILY_AI_LIMIT` (opcional; predeterminado: 20)
    - `GUEST_DAILY_PAGE_LIMIT` (opcional; predeterminado: 40)
    - `SESSION_SECRET` (clave aleatoria de al menos 32 caracteres)
+   Para el uso recomendado de unos dos proyectos diarios, configura los límites
+   de invitado en 30 análisis y 40 páginas; el consumo real puede variar.
 3. Agrega un volumen persistente montado en `/data`. La imagen ejecuta la app
    como usuario `node` (UID 1000) y prepara esa carpeta para escritura; asegura
    que el volumen también permita escribir a ese usuario.

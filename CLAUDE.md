@@ -34,7 +34,9 @@ Preguntas base:
 **Salida:** un **brief de investigación** (JSON más una vista legible) con el producto, el segmento, el mercado, la pregunta de investigación y las dimensiones a comparar. El usuario lo aprueba o lo edita.
 
 ### 2. Competidores
-Tras aprobar el plan, el usuario puede confirmar un análisis con Claude y hasta cinco búsquedas web de Anthropic para sugerir hasta 8 competidores directos o indirectos. Se buscan entre 6 y 8 candidatos cuando existan suficientes fuentes, con consultas variadas y una mezcla de líderes, alternativas y nichos relevantes. Una misma fuente puede respaldar varios candidatos. El servidor valida que las fuentes aparezcan en los resultados o citas de esa llamada y que el sitio oficial responda; los competidores de la entrevista aparecen primero y sin duplicados. El usuario elige y confirma entre 3 y 4 antes de guardar. Para invitados, la acción consume un análisis con IA y ninguna página. Las búsquedas web de Anthropic pueden generar costos adicionales.
+Tras aprobar el plan, el usuario puede confirmar un análisis con Claude y hasta cinco búsquedas mediante la herramienta `web_search` de Anthropic. La búsqueda web debe estar habilitada en la consola de Anthropic de la organización; puede generar costos adicionales. Claude busca entre 6 y 8 candidatos cuando existan suficientes fuentes, con consultas variadas y una mezcla de líderes, alternativas y nichos relevantes. Cada candidato incluye nombre, URL oficial, motivo, tipo directo o indirecto y URL de la fuente; una misma fuente puede respaldar varios candidatos.
+
+El servidor valida que la fuente aparezca en los resultados o citas de esa llamada, que el sitio oficial sea público y responda, y que no haya duplicados por nombre o dominio, incluidos los de la entrevista. Acepta IPv4 e IPv6 públicas y bloquea direcciones privadas o locales. La interfaz muestra el motivo de cada descarte. Los competidores opcionales de la entrevista aparecen primero y se identifican como «Tuyo»; si no se indican, se muestran solo sugerencias. El usuario elige y confirma entre 3 y 4 antes de guardar. Para invitados, la acción consume un análisis con IA y ninguna página. Firecrawl no se usa para sugerir competidores, solo para mapear y leer páginas.
 
 ### 3. Recolección (Firecrawl)
 - `map` del sitio de cada competidor para obtener su lista de URLs.
@@ -57,7 +59,7 @@ En Markdown, CSV y Excel. Excel incluye las hojas Resumen, Comparativo, Hallazgo
 - **Variables:** las que salgan del brief (ej.: integraciones, tiempos de servicio, seguridad, soporte, canales).
 
 ## Reglas para los prompts de Claude
-- Responder **solo** con lo que está en el markdown entregado. No usar conocimiento previo sobre el competidor.
+- En la extracción, responder **solo** con lo que está en el markdown entregado. En las sugerencias, usar resultados o citas de la búsqueda de esa llamada. No usar conocimiento previo sobre el competidor.
 - Citar la URL exacta de la página y una frase textual corta (menos de 20 palabras) como evidencia.
 - Precios: registrarlos solo si aparecen explícitos, con moneda y periodicidad. Si la página dice "contactar a ventas", se registra tal cual.
 - Si el dato no aparece: `"No encontrado"`.
@@ -71,6 +73,8 @@ En Markdown, CSV y Excel. Excel incluye las hojas Resumen, Comparativo, Hallazgo
 - **Deploy:** un `Dockerfile` para EasyPanel con un volumen persistente montado en `/data`.
 - **Acceso:** contraseña de dueña (`APP_PASSWORD`) y acceso opcional de invitado (`GUEST_PASSWORD`), con permisos y límites validados en el servidor.
 - **Investigación:** los prompts y respuestas de selección, extracción y hallazgos usan identificadores estables `dim_*` y `comp_*`. La validación de la investigación debe pasar por el módulo compartido `src/lib/research-validation.ts`.
+- **Progreso:** la consulta que lista proyectos devuelve la etapa actual para la barra del dashboard: entrevista, plan, competidores, páginas, matriz o insights. Insights indica matriz completa, no necesariamente hallazgos generados.
+- **Diseño:** los tokens y estilos compartidos están en `src/app/globals.css`; Geist se carga con `next/font` en `src/app/layout.tsx`. El login es oscuro con panel de vidrio y el interior es claro y cálido. Los cambios exclusivamente visuales no deben modificar `src/app/api`, `src/lib` ni validaciones.
 
 ## Variables de entorno
 ```
@@ -83,6 +87,8 @@ GUEST_PASSWORD=
 GUEST_DAILY_AI_LIMIT=
 GUEST_DAILY_PAGE_LIMIT=
 ```
+
+Para orientar el presupuesto de unos dos proyectos diarios se recomiendan `GUEST_DAILY_AI_LIMIT=30` y `GUEST_DAILY_PAGE_LIMIT=40`. El consumo real varía; si no se configuran, los valores predeterminados son 20 y 40, respectivamente.
 
 ## Modelo de datos
 - `Project { id, name, createdAt }`
@@ -120,6 +126,8 @@ Para probar la app de punta a punta se usa un producto real, ingresado como resp
 ## Cómo trabajar en este repo
 - Empezar siempre en **modo plan**: proponer el plan y esperar aprobación antes de escribir código.
 - Nunca ejecutar llamadas reales a Firecrawl o Claude (map, scrape, propuestas, extracción) sin permiso explícito del usuario, porque gastan créditos. Para verificar, usar lint, build y pruebas sin red.
+- Las pruebas deben ejecutarse con la red bloqueada y usar mocks; nunca deben hacer solicitudes reales, ni siquiera con claves ficticias. `npm test` no bloquea la red por sí solo.
+- Nunca ejecutar `npm run build` mientras `npm run dev` use la misma carpeta del proyecto: comparten `.next`. Si aparecen errores de hidratación o **Internal Server Error** tras cambios, detener la app de este repositorio, borrar su `.next` y reiniciarla, previa autorización para interactuar con la app y borrar la carpeta.
 - No abrir el navegador ni interactuar con aplicaciones locales sin permiso explícito. Benchmark Radar puede correr en un puerto distinto de 3000; nunca interactuar con aplicaciones de otros proyectos.
 - Nunca leer, mostrar ni registrar el contenido de `.env.local` ni valores de variables secretas.
 - En Windows con PowerShell, usar `npm.cmd` y `npx.cmd` si hay errores de permisos de scripts.
