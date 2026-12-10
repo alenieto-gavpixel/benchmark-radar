@@ -29,6 +29,8 @@ import {
   getResearchLanguage,
   researchLanguagePromptName,
 } from "@/lib/language";
+import { getRequestRole } from "@/lib/auth";
+import { guestUsageErrorResponse, reserveGuestAiCall } from "@/server/guest-usage";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
@@ -57,6 +59,7 @@ async function extractDimensionBatch(input: {
   language: string;
   pages: Array<{ url: string; markdown: string }>;
   phase: string;
+  beforeCall?: () => void;
 }): Promise<Awaited<ReturnType<typeof extractCompetitorCells>>> {
   try {
     return await extractCompetitorCells({
@@ -64,6 +67,7 @@ async function extractDimensionBatch(input: {
       dimensions: input.dimensions,
       language: input.language,
       pages: input.pages,
+      beforeCall: input.beforeCall,
     });
   } catch (error) {
     console.error("[claude-extraction] request failed", {
@@ -186,6 +190,8 @@ export async function POST(
   request: Request,
   { params }: RouteContext,
 ): Promise<Response> {
+  const role = getRequestRole(request);
+  if (!role) return Response.json({ error: "Inicia sesión para continuar." }, { status: 401 });
   const { projectId } = await params;
   if (!getProject(projectId)) {
     return Response.json({ error: "No se encontró el proyecto." }, { status: 404 });
@@ -290,8 +296,11 @@ export async function POST(
         language,
         pages: pages.map(({ url, markdown }) => ({ url, markdown })),
         phase: "initial",
+        beforeCall: role === "invitado" ? reserveGuestAiCall : undefined,
       });
     } catch (error) {
+      const usageResponse = guestUsageErrorResponse(error);
+      if (usageResponse) return usageResponse;
       if (error instanceof ClaudeConfigurationError) {
         return Response.json({ error: error.message }, { status: 503 });
       }
@@ -341,6 +350,7 @@ export async function POST(
           language,
           pages: pages.map(({ url, markdown }) => ({ url, markdown })),
           phase: "single_retry",
+          beforeCall: role === "invitado" ? reserveGuestAiCall : undefined,
         });
         combinedCells = mergeExtractionAttempts(
           initial.cells,
@@ -349,6 +359,8 @@ export async function POST(
         );
         finalParseError = retry.parseError ?? initial.parseError;
       } catch (error) {
+        const usageResponse = guestUsageErrorResponse(error);
+        if (usageResponse) return usageResponse;
         finalParseError = publicError(error, process.env.ANTHROPIC_API_KEY);
         console.error("[research-extraction:retry-failed]", {
           competitorId: competitor.id,

@@ -57,6 +57,7 @@ export async function POST(request: Request): Promise<Response> {
   const result = checkPasswordAttempt({
     candidate: parsed.data.password,
     expectedPassword: password,
+    guestPassword: environment.GUEST_PASSWORD,
     address: resolveClientAddress(
       request.headers.get("x-forwarded-for"),
       process.env.NODE_ENV,
@@ -77,8 +78,11 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  const response = NextResponse.json({ authenticated: true });
-  response.cookies.set(AUTH_SESSION_COOKIE, createSessionToken(sessionSecret), {
+  const role = result === "guest_authenticated" ? "invitado" : "dueña";
+  const response = NextResponse.json({ authenticated: true, role });
+  response.cookies.set(AUTH_SESSION_COOKIE, createSessionToken(
+    sessionSecret, Date.now(), role, environment.GUEST_PASSWORD,
+  ), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "strict",

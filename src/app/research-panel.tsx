@@ -67,6 +67,9 @@ async function apiRequest<TSchema extends z.ZodType>(
   locale: AppLocale = "es",
 ): Promise<z.infer<TSchema>> {
   const response = await fetch(url, init);
+  if (init?.method === "POST" && /\/research\/(map|scrape|extract|insights)$/.test(url)) {
+    window.dispatchEvent(new Event("guest-usage-changed"));
+  }
   let payload: unknown;
 
   try {

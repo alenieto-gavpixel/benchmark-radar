@@ -11,11 +11,15 @@ import {
   saveIntakeSession,
 } from "@/server/db";
 import { ClaudeConfigurationError, evaluateIntake } from "@/server/claude";
+import { getRequestRole } from "@/lib/auth";
+import { guestUsageErrorResponse, reserveGuestAiCall } from "@/server/guest-usage";
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ projectId: string }> },
 ): Promise<Response> {
+  const role = getRequestRole(request);
+  if (!role) return Response.json({ error: "Inicia sesión para continuar." }, { status: 401 });
   const { projectId } = await params;
   if (!getProject(projectId)) {
     return Response.json({ error: "No se encontró el proyecto." }, { status: 404 });
@@ -112,7 +116,9 @@ export async function POST(
   saveIntakeSession(session);
 
   try {
-    const result = await evaluateIntake(session);
+    const result = await evaluateIntake(
+      session, role === "invitado" ? reserveGuestAiCall : undefined,
+    );
     if (result.kind === "questions") {
       if (session.followUpRounds >= 3) {
         throw new Error("Claude intentó exceder el máximo de rondas de repreguntas.");
@@ -141,6 +147,8 @@ export async function POST(
     saveIntakeSession(session);
     return Response.json(IntakeResponseSchema.parse({ intake: session }));
   } catch (error) {
+    const usageResponse = guestUsageErrorResponse(error);
+    if (usageResponse) return usageResponse;
     if (error instanceof ClaudeConfigurationError) {
       console.error("[claude:intake] unavailable", {
         stop_reason: null,

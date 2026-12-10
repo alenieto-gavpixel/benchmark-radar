@@ -20,6 +20,7 @@ export const ProjectSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1),
   createdAt: z.string().datetime(),
+  createdByRole: z.enum(["dueña", "invitado"]),
 });
 
 export const ProjectListItemSchema = ProjectSchema.extend({
@@ -159,6 +160,18 @@ export const UpdateProjectRequestSchema = CreateProjectRequestSchema;
 
 export const ProjectListResponseSchema = z.object({
   projects: z.array(ProjectListItemSchema),
+});
+
+export const AuthUsageResponseSchema = z.object({
+  role: z.enum(["dueña", "invitado"]),
+  usage: z.object({
+    aiUsed: z.number().int().nonnegative(),
+    aiLimit: z.number().int().nonnegative(),
+    aiRemaining: z.number().int().nonnegative(),
+    pagesUsed: z.number().int().nonnegative(),
+    pagesLimit: z.number().int().nonnegative(),
+    pagesRemaining: z.number().int().nonnegative(),
+  }).nullable(),
 });
 
 export const CreateProjectResponseSchema = z.object({

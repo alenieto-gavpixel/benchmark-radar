@@ -12,6 +12,9 @@ export async function register() {
     `APP_PASSWORD cargada: ${Array.from(environment.APP_PASSWORD ?? "").length} caracteres`,
   );
   console.info(
+    `GUEST_PASSWORD cargada: ${Array.from(environment.GUEST_PASSWORD ?? "").length} caracteres`,
+  );
+  console.info(
     `SESSION_SECRET cargada: ${Array.from(environment.SESSION_SECRET ?? "").length} caracteres`,
   );
 }

@@ -35,7 +35,8 @@ database.exec(`
   CREATE TABLE IF NOT EXISTS Project (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    createdAt TEXT NOT NULL
+    createdAt TEXT NOT NULL,
+    createdByRole TEXT NOT NULL DEFAULT 'dueña'
   );
 
   CREATE TABLE IF NOT EXISTS Brief (
@@ -105,7 +106,18 @@ database.exec(`
   );
   CREATE INDEX IF NOT EXISTS AuthLoginAttempt_address_time_idx
     ON AuthLoginAttempt(addressHash, attemptedAt);
+  CREATE TABLE IF NOT EXISTS GuestDailyUsage (
+    day TEXT NOT NULL,
+    category TEXT NOT NULL CHECK(category IN ('ai', 'pages')),
+    count INTEGER NOT NULL CHECK(count >= 0),
+    PRIMARY KEY (day, category)
+  );
 `);
+
+const projectColumns = database.pragma("table_info(Project)") as Array<{ name: string }>;
+if (!projectColumns.some((column) => column.name === "createdByRole")) {
+  database.exec("ALTER TABLE Project ADD COLUMN createdByRole TEXT NOT NULL DEFAULT 'dueña'");
+}
 
 const competitorColumns = database.pragma("table_info(Competitor)") as Array<{ name: string }>;
 if (!competitorColumns.some((column) => column.name === "canonicalWebsite")) {
@@ -324,6 +336,7 @@ type ProjectSummaryRow = {
   id: string;
   name: string;
   createdAt: string;
+  createdByRole: ProjectListItem["createdByRole"];
   hasBrief: number;
   intakeStatus: ProjectListItem["intakeStatus"];
 };
@@ -395,6 +408,7 @@ export function listProjects(): ProjectListItem[] {
         Project.id,
         Project.name,
         Project.createdAt,
+        Project.createdByRole,
         CASE WHEN Brief.projectId IS NULL THEN 0 ELSE 1 END AS hasBrief,
         COALESCE(IntakeSession.status, 'not_started') AS intakeStatus
       FROM Project
@@ -414,7 +428,7 @@ export function listProjects(): ProjectListItem[] {
 
 export function getProject(projectId: string): Project | null {
   const row = database
-    .prepare("SELECT id, name, createdAt FROM Project WHERE id = ?")
+    .prepare("SELECT id, name, createdAt, createdByRole FROM Project WHERE id = ?")
     .get(projectId) as Project | undefined;
 
   return row ? ProjectSchema.parse(row) : null;
@@ -422,8 +436,41 @@ export function getProject(projectId: string): Project | null {
 
 export function createProject(project: Project): void {
   database
-    .prepare("INSERT INTO Project (id, name, createdAt) VALUES (?, ?, ?)")
-    .run(project.id, project.name, project.createdAt);
+    .prepare("INSERT INTO Project (id, name, createdAt, createdByRole) VALUES (?, ?, ?, ?)")
+    .run(project.id, project.name, project.createdAt, project.createdByRole);
+}
+
+export type GuestUsageCategory = "ai" | "pages";
+
+export function getGuestDailyUsage(day: string): { ai: number; pages: number } {
+  const rows = database.prepare(
+    "SELECT category, count FROM GuestDailyUsage WHERE day = ?",
+  ).all(day) as Array<{ category: GuestUsageCategory; count: number }>;
+  return rows.reduce(
+    (usage, row) => ({ ...usage, [row.category]: row.count }),
+    { ai: 0, pages: 0 },
+  );
+}
+
+export function reserveGuestDailyUsage(
+  day: string, category: GuestUsageCategory, amount: number, limit: number,
+): boolean {
+  if (!Number.isSafeInteger(amount) || amount < 1 ||
+      !Number.isSafeInteger(limit) || limit < 0) {
+    throw new Error("Cantidad o límite diario inválido.");
+  }
+  const reserve = database.transaction(() => {
+    const row = database.prepare(
+      "SELECT count FROM GuestDailyUsage WHERE day = ? AND category = ?",
+    ).get(day, category) as { count: number } | undefined;
+    if ((row?.count ?? 0) + amount > limit) return false;
+    database.prepare(
+      `INSERT INTO GuestDailyUsage (day, category, count) VALUES (?, ?, ?)
+       ON CONFLICT(day, category) DO UPDATE SET count = count + excluded.count`,
+    ).run(day, category, amount);
+    return true;
+  });
+  return reserve.immediate();
 }
 
 export function renameProject(projectId: string, name: string): void {

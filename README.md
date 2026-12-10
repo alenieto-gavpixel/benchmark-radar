@@ -38,6 +38,9 @@ esos lugares.
 | `ANTHROPIC_MODEL` | Modelo de Claude |
 | `FIRECRAWL_API_KEY` | Map y scrape de sitios |
 | `APP_PASSWORD` | Contraseña de acceso a la app |
+| `GUEST_PASSWORD` | Contraseña opcional para el acceso de invitado |
+| `GUEST_DAILY_AI_LIMIT` | Llamadas diarias a Claude para invitados (por defecto 20) |
+| `GUEST_DAILY_PAGE_LIMIT` | Páginas leídas diariamente con Firecrawl para invitados (por defecto 40) |
 | `SESSION_SECRET` | Clave aleatoria para firmar las sesiones (mínimo 32 caracteres) |
 
 Las claves nunca llegan al navegador ni se guardan en el repositorio.
@@ -55,6 +58,21 @@ dura 7 días y se guarda en una cookie firmada, `httpOnly`, `sameSite=strict` y
 `secure` en producción. Tras cinco contraseñas incorrectas desde una misma
 dirección, el ingreso se bloquea durante 15 minutos. El contador guarda una
 huella de la dirección, no la IP en claro.
+
+Si `GUEST_PASSWORD` está configurada, permite entrar como invitado. Si se
+cambia o elimina, las sesiones de invitado existentes dejan de ser válidas.
+Usa contraseñas distintas para dueña e invitado: si coinciden, prevalece el rol
+de dueña. La dueña puede eliminar cualquier proyecto; el invitado solo puede
+eliminar proyectos creados por el rol invitado. Los proyectos anteriores a esta
+función se atribuyen a la dueña.
+
+Los límites se reinician a medianoche en `America/Bogota`. Los valores vacíos o
+ausentes usan los predeterminados; configura enteros no negativos para cambiarlos.
+Cada llamada a Claude del invitado cuenta, incluidos los reintentos. Las páginas
+leídas o refrescadas con Firecrawl cuentan; las servidas desde caché no. Las
+lecturas se contabilizan al iniciarlas, incluso si luego fallan.
+La interfaz muestra los cupos restantes junto a «Cerrar sesión». En desarrollo
+el arranque informa únicamente la longitud de las contraseñas cargadas.
 
 En local, puedes restablecer el contador de intentos fallidos con
 `npm run reset-login-attempts`.
@@ -176,6 +194,9 @@ SQLite y las páginas guardadas se guardan en `DATA_DIR/radar.db`. En local,
    - `ANTHROPIC_MODEL`
    - `FIRECRAWL_API_KEY`
    - `APP_PASSWORD`
+   - `GUEST_PASSWORD` (opcional)
+   - `GUEST_DAILY_AI_LIMIT` (opcional; predeterminado: 20)
+   - `GUEST_DAILY_PAGE_LIMIT` (opcional; predeterminado: 40)
    - `SESSION_SECRET` (clave aleatoria de al menos 32 caracteres)
 3. Agrega un volumen persistente montado en `/data`. La imagen ejecuta la app
    como usuario `node` (UID 1000) y prepara esa carpeta para escritura; asegura

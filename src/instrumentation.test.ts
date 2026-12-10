@@ -11,6 +11,7 @@ describe("server startup auth diagnostics", () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("NEXT_RUNTIME", "nodejs");
     vi.stubEnv("APP_PASSWORD", "test-password");
+    vi.stubEnv("GUEST_PASSWORD", "guest-test\r\n");
     vi.stubEnv("SESSION_SECRET", "test-session-secret-with-more-than-32-characters");
     const log = vi.spyOn(console, "info").mockImplementation(() => {});
 
@@ -18,9 +19,11 @@ describe("server startup auth diagnostics", () => {
 
     expect(log.mock.calls).toEqual([
       ["APP_PASSWORD cargada: 13 caracteres"],
+      ["GUEST_PASSWORD cargada: 10 caracteres"],
       ["SESSION_SECRET cargada: 48 caracteres"],
     ]);
     expect(JSON.stringify(log.mock.calls)).not.toContain("test-password");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("guest-test");
     expect(JSON.stringify(log.mock.calls)).not.toContain(
       "test-session-secret-with-more-than-32-characters",
     );

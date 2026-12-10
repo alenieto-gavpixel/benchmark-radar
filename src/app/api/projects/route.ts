@@ -5,12 +5,17 @@ import {
   ProjectSchema,
 } from "@/lib/schemas";
 import { createProject, listProjects } from "@/server/db";
+import { getRequestRole } from "@/lib/auth";
 
 export async function GET(): Promise<Response> {
   return Response.json(ProjectListResponseSchema.parse({ projects: listProjects() }));
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const createdByRole = getRequestRole(request);
+  if (!createdByRole) {
+    return Response.json({ error: "Inicia sesión para continuar." }, { status: 401 });
+  }
   let body: unknown;
   try {
     body = await request.json();
@@ -30,6 +35,7 @@ export async function POST(request: Request): Promise<Response> {
     id: randomUUID(),
     name: parsed.data.name,
     createdAt: new Date().toISOString(),
+    createdByRole,
   });
 
   createProject(project);

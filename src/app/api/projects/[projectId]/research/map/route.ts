@@ -18,6 +18,8 @@ import {
   resolvePublicWebsite,
 } from "@/server/urls";
 import { filterEligiblePages } from "@/lib/research-validation";
+import { getRequestRole } from "@/lib/auth";
+import { guestUsageErrorResponse, reserveGuestAiCall } from "@/server/guest-usage";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
 
@@ -33,9 +35,11 @@ function approvedBrief(projectId: string) {
 }
 
 export async function POST(
-  _request: Request,
+  request: Request,
   { params }: RouteContext,
 ): Promise<Response> {
+  const role = getRequestRole(request);
+  if (!role) return Response.json({ error: "Inicia sesión para continuar." }, { status: 401 });
   const { projectId } = await params;
   if (!getProject(projectId)) {
     return Response.json({ error: "No se encontró el proyecto." }, { status: 404 });
@@ -219,6 +223,7 @@ export async function POST(
         website: canonicalWebsite.toString(),
         pages,
       })),
+      role === "invitado" ? reserveGuestAiCall : undefined,
     );
     const proposalsByCompetitor = new Map(
       proposals.map((proposal) => [
@@ -243,6 +248,8 @@ export async function POST(
       }),
     );
   } catch (error) {
+    const usageResponse = guestUsageErrorResponse(error);
+    if (usageResponse) return usageResponse;
     if (error instanceof ClaudeConfigurationError) {
       console.error("[claude:page-proposals] unavailable", {
         stop_reason: null,

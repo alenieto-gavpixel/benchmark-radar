@@ -19,3 +19,4 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 ## Cómo trabajar en este repo
 - Nunca ejecutar llamadas reales a Firecrawl o Claude (map, scrape, propuestas, extracción) sin permiso explícito del usuario, porque gastan créditos. Para verificar, usar lint, build y pruebas sin red.
 - Cada bug corregido debe incluir una prueba automática que lo cubra.
+- No abrir el navegador ni interactuar con aplicaciones locales sin permiso explícito del usuario. Benchmark Radar puede correr en otro puerto distinto de 3000; nunca interactuar con aplicaciones de otros proyectos.

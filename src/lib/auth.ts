@@ -12,8 +12,11 @@ export const LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 
 const SESSION_SECRET_MIN_LENGTH = 32;
 
+export type AuthRole = "dueña" | "invitado";
+
 export type AuthEnvironment = {
   APP_PASSWORD?: string;
+  GUEST_PASSWORD?: string;
   SESSION_SECRET?: string;
 };
 
@@ -37,6 +40,7 @@ function withoutTrailingLineBreaks(value: string | undefined): string | undefine
 export function readRuntimeAuthEnvironment(): AuthEnvironment {
   return {
     APP_PASSWORD: withoutTrailingLineBreaks(process.env.APP_PASSWORD),
+    GUEST_PASSWORD: withoutTrailingLineBreaks(process.env.GUEST_PASSWORD),
     SESSION_SECRET: withoutTrailingLineBreaks(process.env.SESSION_SECRET),
   };
 }
@@ -72,31 +76,49 @@ function sessionSignature(encodedPayload: string, secret: string): Buffer {
   return createHmac("sha256", secret).update(encodedPayload).digest();
 }
 
+function guestSessionSecret(secret: string, password: string): string {
+  return createHmac("sha256", secret)
+    .update("guest-session:")
+    .update(createHash("sha256").update(password, "utf8").digest())
+    .digest("hex");
+}
+
 export function createSessionToken(
   secret: string,
   now = Date.now(),
+  role: AuthRole = "dueña",
+  guestPassword?: string,
 ): string {
   const sessionSecret = withoutTrailingLineBreaks(secret) ?? "";
   if (Array.from(sessionSecret).length < SESSION_SECRET_MIN_LENGTH) {
     throw new Error("SESSION_SECRET debe tener al menos 32 caracteres.");
   }
+  const guest = withoutTrailingLineBreaks(guestPassword);
+  if (role === "invitado" && !guest) {
+    throw new Error("GUEST_PASSWORD es necesario para crear una sesión de invitado.");
+  }
   const issuedAt = Math.floor(now / 1000);
   const payload = Buffer.from(
     JSON.stringify({
-      version: 1,
+      version: 2,
+      role,
       issuedAt,
       expiresAt: issuedAt + AUTH_SESSION_TTL_SECONDS,
     }),
   ).toString("base64url");
-  const signature = sessionSignature(payload, sessionSecret);
+  const signingSecret = role === "invitado"
+    ? guestSessionSecret(sessionSecret, guest!)
+    : sessionSecret;
+  const signature = sessionSignature(payload, signingSecret);
   return `${payload}.${signature.toString("base64url")}`;
 }
 
-export function verifySessionToken(
+export function getSessionRole(
   token: string | undefined,
   secret: string | undefined,
+  guestPassword?: string,
   now = Date.now(),
-): boolean {
+): AuthRole | null {
   const sessionSecret = withoutTrailingLineBreaks(secret);
   if (
     !token ||
@@ -104,12 +126,12 @@ export function verifySessionToken(
     Array.from(sessionSecret).length < SESSION_SECRET_MIN_LENGTH ||
     token.length > 512
   ) {
-    return false;
+    return null;
   }
 
   const [encodedPayload, encodedSignature, ...extra] = token.split(".");
   if (!encodedPayload || !encodedSignature || extra.length > 0) {
-    return false;
+    return null;
   }
 
   let actualSignature: Buffer;
@@ -120,30 +142,64 @@ export function verifySessionToken(
       Buffer.from(encodedPayload, "base64url").toString("utf8"),
     ) as unknown;
   } catch {
-    return false;
+    return null;
   }
 
-  const expectedSignature = sessionSignature(encodedPayload, sessionSecret);
+  if (!payload || typeof payload !== "object") {
+    return null;
+  }
+  const record = payload as Record<string, unknown>;
+  const role = record.version === 1 ? "dueña"
+    : record.version === 2 && (record.role === "dueña" || record.role === "invitado")
+      ? record.role : null;
+  const guest = withoutTrailingLineBreaks(guestPassword);
+  if (!role || (role === "invitado" && !guest)) {
+    return null;
+  }
+  const signingSecret = role === "invitado"
+    ? guestSessionSecret(sessionSecret, guest!)
+    : sessionSecret;
+  const expectedSignature = sessionSignature(encodedPayload, signingSecret);
   if (
     actualSignature.length !== expectedSignature.length ||
     !timingSafeEqual(actualSignature, expectedSignature)
   ) {
-    return false;
+    return null;
   }
 
-  if (!payload || typeof payload !== "object") {
-    return false;
-  }
-  const record = payload as Record<string, unknown>;
   const currentTime = Math.floor(now / 1000);
-  return (
-    record.version === 1 &&
+  const valid = (
     Number.isSafeInteger(record.issuedAt) &&
     Number.isSafeInteger(record.expiresAt) &&
     (record.issuedAt as number) <= currentTime + 60 &&
     (record.expiresAt as number) > currentTime &&
     (record.expiresAt as number) - (record.issuedAt as number) <=
       AUTH_SESSION_TTL_SECONDS
+  );
+  return valid ? role : null;
+}
+
+export function verifySessionToken(
+  token: string | undefined,
+  secret: string | undefined,
+  now = Date.now(),
+  guestPassword?: string,
+): boolean {
+  return getSessionRole(token, secret, guestPassword, now) !== null;
+}
+
+export function getRequestRole(
+  request: Request,
+  environment = readRuntimeAuthEnvironment(),
+): AuthRole | null {
+  if (getAuthConfigurationError(environment)) return null;
+  const cookie = request.headers.get("cookie")?.split(";")
+    .map((item) => item.trim())
+    .find((item) => item.startsWith(`${AUTH_SESSION_COOKIE}=`));
+  return getSessionRole(
+    cookie?.slice(AUTH_SESSION_COOKIE.length + 1),
+    environment.SESSION_SECRET,
+    environment.GUEST_PASSWORD,
   );
 }
 
@@ -163,6 +219,7 @@ export function decideAuthRequest(input: {
   }
   const environment = {
     APP_PASSWORD: withoutTrailingLineBreaks(input.environment.APP_PASSWORD),
+    GUEST_PASSWORD: withoutTrailingLineBreaks(input.environment.GUEST_PASSWORD),
     SESSION_SECRET: withoutTrailingLineBreaks(input.environment.SESSION_SECRET),
   };
   const configurationError = getAuthConfigurationError(environment);
@@ -175,6 +232,7 @@ export function decideAuthRequest(input: {
       input.sessionToken,
       environment.SESSION_SECRET,
       input.now,
+      environment.GUEST_PASSWORD,
     )
       ? "redirect_to_home"
       : "allow";
@@ -189,6 +247,7 @@ export function decideAuthRequest(input: {
       input.sessionToken,
       environment.SESSION_SECRET,
       input.now,
+      environment.GUEST_PASSWORD,
     )
   ) {
     return "allow";
@@ -215,11 +274,12 @@ export function resolveClientAddress(
 export function checkPasswordAttempt(input: {
   candidate: string;
   expectedPassword: string;
+  guestPassword?: string;
   address: string;
   sessionSecret: string;
   store: LoginAttemptStore;
   now?: number;
-}): "authenticated" | "invalid_password" | "rate_limited" {
+}): "authenticated" | "guest_authenticated" | "invalid_password" | "rate_limited" {
   const now = input.now ?? Date.now();
   const sessionSecret = withoutTrailingLineBreaks(input.sessionSecret) ?? "";
   const addressKey = createHmac("sha256", sessionSecret)
@@ -233,11 +293,15 @@ export function checkPasswordAttempt(input: {
     return "rate_limited";
   }
 
-  if (!verifyPassword(input.candidate, input.expectedPassword)) {
+  const ownerMatches = verifyPassword(input.candidate, input.expectedPassword);
+  const guestMatches = input.guestPassword
+    ? verifyPassword(input.candidate, input.guestPassword)
+    : false;
+  if (!ownerMatches && !guestMatches) {
     input.store.recordFailure(addressKey, now);
     return "invalid_password";
   }
 
   input.store.clearFailures(addressKey);
-  return "authenticated";
+  return ownerMatches ? "authenticated" : "guest_authenticated";
 }

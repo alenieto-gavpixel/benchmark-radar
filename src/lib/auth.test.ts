@@ -21,10 +21,12 @@ const configuredEnvironment = {
   SESSION_SECRET: secret,
 };
 const originalPassword = process.env.APP_PASSWORD;
+const originalGuestPassword = process.env.GUEST_PASSWORD;
 const originalSecret = process.env.SESSION_SECRET;
 
 beforeEach(() => {
   process.env.APP_PASSWORD = password;
+  delete process.env.GUEST_PASSWORD;
   process.env.SESSION_SECRET = secret;
 });
 
@@ -39,6 +41,8 @@ afterEach(() => {
   } else {
     process.env.SESSION_SECRET = originalSecret;
   }
+  if (originalGuestPassword === undefined) delete process.env.GUEST_PASSWORD;
+  else process.env.GUEST_PASSWORD = originalGuestPassword;
 });
 
 function createMemoryStore(): LoginAttemptStore {
@@ -153,6 +157,7 @@ describe("app authentication", () => {
 
     expect(readRuntimeAuthEnvironment()).toEqual({
       APP_PASSWORD: password,
+      GUEST_PASSWORD: undefined,
       SESSION_SECRET: secret,
     });
 

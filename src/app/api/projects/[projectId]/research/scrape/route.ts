@@ -18,6 +18,8 @@ import {
   saveCachedPage,
 } from "@/server/db";
 import { isSameDomain, normalizePublicWebUrl } from "@/server/urls";
+import { getRequestRole } from "@/lib/auth";
+import { guestUsageErrorResponse, reserveGuestPageReads } from "@/server/guest-usage";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
 
@@ -129,6 +131,8 @@ export async function POST(
   request: Request,
   { params }: RouteContext,
 ): Promise<Response> {
+  const role = getRequestRole(request);
+  if (!role) return Response.json({ error: "Inicia sesión para continuar." }, { status: 401 });
   const { projectId } = await params;
   if (!getProject(projectId)) {
     return Response.json({ error: "No se encontró el proyecto." }, { status: 404 });
@@ -317,6 +321,9 @@ export async function POST(
         throw new Error("Configura FIRECRAWL_API_KEY para leer esta página.");
       }
 
+      if (role === "invitado") {
+        reserveGuestPageReads(1);
+      }
       const document = await scrapeWithRateLimitRetry(
         () => firecrawl.scrape(page.url, { formats: ["markdown"] }),
         waitForFirecrawlRequest,
@@ -360,6 +367,8 @@ export async function POST(
         validation_failures: [],
       });
     } catch (error) {
+      const usageResponse = guestUsageErrorResponse(error);
+      if (usageResponse) return usageResponse;
       const message = publicError(error, apiKey);
       console.error("[firecrawl:scrape]", {
         competitorId: page.competitorId,

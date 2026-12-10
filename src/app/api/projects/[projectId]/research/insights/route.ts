@@ -22,6 +22,8 @@ import {
   ClaudeConfigurationError,
   generateProjectInsights,
 } from "@/server/claude";
+import { getRequestRole } from "@/lib/auth";
+import { guestUsageErrorResponse, reserveGuestAiCall } from "@/server/guest-usage";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
 
@@ -148,6 +150,8 @@ export async function POST(
   request: Request,
   { params }: RouteContext,
 ): Promise<Response> {
+  const role = getRequestRole(request);
+  if (!role) return Response.json({ error: "Inicia sesión para continuar." }, { status: 401 });
   const { projectId } = await params;
   if (!getProject(projectId)) {
     return Response.json({ error: "No se encontró el proyecto." }, { status: 404 });
@@ -218,8 +222,11 @@ export async function POST(
           sourceUrl: cell.sourceUrl,
         })),
         retry,
+        beforeCall: role === "invitado" ? reserveGuestAiCall : undefined,
       });
     const retried = await retryTruncatedOnce(insightRequest);
+    const retryUsageResponse = guestUsageErrorResponse(retried.retryError);
+    if (retryUsageResponse) return retryUsageResponse;
     const attempts = retried.attempts;
     const retryError = retried.retryError
       ? publicError(retried.retryError, process.env.ANTHROPIC_API_KEY)
@@ -265,6 +272,8 @@ export async function POST(
     );
     return responseForProject(projectId);
   } catch (error) {
+    const usageResponse = guestUsageErrorResponse(error);
+    if (usageResponse) return usageResponse;
     if (error instanceof ClaudeConfigurationError) {
       console.error("[claude:insights] unavailable", {
         stop_reason: null,

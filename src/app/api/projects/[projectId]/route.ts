@@ -10,6 +10,7 @@ import {
   getProject,
   renameProject,
 } from "@/server/db";
+import { getRequestRole } from "@/lib/auth";
 
 export async function GET(
   _request: Request,
@@ -68,10 +69,24 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ projectId: string }> },
 ): Promise<Response> {
   const { projectId } = await params;
+  const role = getRequestRole(request);
+  if (!role) {
+    return Response.json({ error: "Inicia sesión para continuar." }, { status: 401 });
+  }
+  const project = getProject(projectId);
+  if (!project) {
+    return Response.json({ error: "No se encontró el proyecto." }, { status: 404 });
+  }
+  if (role === "invitado" && project.createdByRole !== "invitado") {
+    return Response.json(
+      { error: "No tienes permiso para eliminar proyectos creados por la dueña." },
+      { status: 403 },
+    );
+  }
   if (!deleteProject(projectId)) {
     return Response.json({ error: "No se encontró el proyecto." }, { status: 404 });
   }

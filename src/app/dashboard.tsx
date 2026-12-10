@@ -13,6 +13,7 @@ import {
 import ResearchPanel from "./research-panel";
 import {
   ApiErrorSchema,
+  AuthUsageResponseSchema,
   BriefResponseSchema,
   BriefSchema,
   CreateProjectRequestSchema,
@@ -37,6 +38,9 @@ async function apiRequest<TSchema extends z.ZodType>(
   locale: AppLocale = "es",
 ): Promise<z.infer<TSchema>> {
   const response = await fetch(url, init);
+  if (init?.method === "POST" && url.endsWith("/intake")) {
+    window.dispatchEvent(new Event("guest-usage-changed"));
+  }
   let payload: unknown;
 
   try {
@@ -681,6 +685,7 @@ export default function Dashboard() {
     brief: Brief | null;
   } | null>(null);
   const [loadingProjects, setLoadingProjects] = useState(true);
+  const [authUsage, setAuthUsage] = useState<z.infer<typeof AuthUsageResponseSchema> | null>(null);
   const [creating, setCreating] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -717,6 +722,27 @@ export default function Dashboard() {
 
     return () => {
       active = false;
+    };
+  }, [locale, t]);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void apiRequest("/api/auth/usage", AuthUsageResponseSchema, undefined, locale)
+        .then((result) => { if (active) setAuthUsage(result); })
+        .catch((cause: unknown) => {
+          if (active) setError(cause instanceof Error ? cause.message : t("requestError"));
+        });
+    };
+    refresh();
+    window.addEventListener("guest-usage-changed", refresh);
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 60_000);
+    return () => {
+      active = false;
+      window.removeEventListener("guest-usage-changed", refresh);
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
     };
   }, [locale, t]);
 
@@ -1026,6 +1052,14 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          {authUsage?.role === "invitado" && (
+            <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+              <p className="font-semibold">{t("guestMode")}</p>
+              {authUsage.usage && <p className="text-xs">{t("guestUsageRemaining", {
+                ai: authUsage.usage.aiRemaining, pages: authUsage.usage.pagesRemaining,
+              })}</p>}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => void logout()}
@@ -1104,14 +1138,14 @@ export default function Dashboard() {
                   >
                     {t("renameProject")}
                   </button>
-                  <button
+                  {(authUsage?.role === "dueña" || (authUsage?.role === "invitado" && detail.project.createdByRole === "invitado")) && <button
                     type="button"
                     onClick={() => openDeleteDialog(detail.project)}
                     disabled={busy}
                     className="rounded-lg border border-red-300 px-3 py-2 text-sm font-semibold text-red-800 hover:bg-red-50 disabled:opacity-50"
                   >
                     {t("deleteProject")}
-                  </button>
+                  </button>}
                 </div>
                 {detail.intake && (
                   <span className="rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-700">
@@ -1277,6 +1311,9 @@ export default function Dashboard() {
                           date: formatColombiaDate(project.createdAt),
                         })}
                       </span>
+                      <span className="mt-2 inline-flex w-fit rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-900">
+                        {t(project.createdByRole === "dueña" ? "createdByOwner" : "createdByGuest")}
+                      </span>
                       <span className="mt-5 inline-flex w-fit rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-700">
                         {project.hasBrief
                           ? t("approvedBrief")
@@ -1298,14 +1335,14 @@ export default function Dashboard() {
                       >
                         {t("renameProject")}
                       </button>
-                      <button
+                      {(authUsage?.role === "dueña" || (authUsage?.role === "invitado" && project.createdByRole === "invitado")) && <button
                         type="button"
                         onClick={() => openDeleteDialog(project)}
                         disabled={busy}
                         className="rounded-lg border border-red-300 px-3 py-2 text-xs font-semibold text-red-800 hover:bg-red-50 disabled:opacity-50"
                       >
                         {t("deleteProject")}
-                      </button>
+                      </button>}
                     </div>
                   </article>
                 </li>
