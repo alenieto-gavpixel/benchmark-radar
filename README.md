@@ -160,6 +160,13 @@ servidor.
 ## Parte 2: competidores y páginas
 
 Después de aprobar el plan, guarda entre 3 y 4 competidores con nombre y URL.
+Si aún no has guardado competidores, la app precarga hasta los primeros 4 de la
+respuesta de la entrevista, sin usar IA. Revisa los nombres y completa las URL
+que falten; la lista solo se guarda al pulsar **Guardar competidores**.
+Escribe un competidor por línea, por ejemplo `Nombre — https://ejemplo.com`;
+también puedes separar nombre y URL con ` - ` o `:`. Si solo escribes la URL,
+se usa el dominio como nombre provisional. Sin una URL válida, un guion sin
+espacios se conserva como parte del nombre.
 Al mapearlos, Firecrawl recibe un límite de 150 URLs por sitio; el servidor
 acepta el dominio original, sus variantes con o sin `www`, sus subdominios y el
 dominio canónico cuando el sitio redirige a él; las rutas de idioma o país no

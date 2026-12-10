@@ -97,7 +97,7 @@ GUEST_DAILY_PAGE_LIMIT=
 - **v2 (extra):**
   - Conectar con el caso "Voz del cliente", para que los insights crucen lo que piden los clientes con lo que ofrece la competencia.
   - Sugerir competidores automáticamente (siempre con validación del usuario).
-  - Monitoreo semanal con n8n de los sitios ya cargados, avisando en Teams solo lo que cambió.
+  - Monitoreo semanal con n8n de los sitios ya cargados, avisando en Teams/Slack solo lo que cambió.
   - Plantillas de dimensiones por tipo de producto (fintech, SaaS B2B, etc.), reutilizando briefs anteriores.
 - **Fuera de alcance:**
   - Datos internos de la empresa que usa la app.

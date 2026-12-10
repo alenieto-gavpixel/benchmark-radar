@@ -206,10 +206,18 @@ export const CachedPageSchema = z.object({
 export const CompetitorsResponseSchema = z.object({
   competitors: z.array(CompetitorSchema).max(4),
   cachedPages: z.array(CachedPageSchema),
+  interviewSuggestions: z.object({
+    competitors: z.array(z.object({
+      name: z.string(),
+      website: z.string(),
+    })).max(4),
+    truncated: z.boolean(),
+  }).nullable().optional(),
 });
 
 export const SaveCompetitorsRequestSchema = z.object({
   competitors: z.array(CompetitorInputSchema).max(4),
+  onlyIfUninitialized: z.boolean().optional(),
 }).superRefine(({ competitors }, context) => {
   const ids = competitors.flatMap((competitor) => competitor.id ? [competitor.id] : []);
   if (new Set(ids).size !== ids.length) {

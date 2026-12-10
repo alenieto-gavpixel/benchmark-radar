@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useI18n } from "@/i18n/provider";
 import { translate, translateServerMessage } from "@/i18n/messages";
+import { prepareCompetitorsForMap } from "@/lib/competitor-draft";
 import {
   getResearchLanguage,
   researchLanguageDisplayName,
@@ -452,6 +453,7 @@ export default function ResearchPanel({
     localeRef.current = locale;
   }, [locale]);
   const [competitors, setCompetitors] = useState<CompetitorInput[]>([]);
+  const [interviewPrefill, setInterviewPrefill] = useState<{ truncated: boolean } | null>(null);
   const [cachedPages, setCachedPages] = useState<CachedPage[]>([]);
   const [review, setReview] = useState<ReviewCompetitor[]>([]);
   const [scrapeResults, setScrapeResults] = useState<ScrapePageResult[]>([]);
@@ -479,7 +481,14 @@ export default function ResearchPanel({
     )
       .then((response) => {
         if (active) {
-          setCompetitors(response.competitors);
+          const suggestions = response.interviewSuggestions;
+          if (response.competitors.length === 0 && suggestions && suggestions.competitors.length > 0) {
+            setCompetitors(suggestions.competitors);
+            setInterviewPrefill({ truncated: suggestions.truncated });
+          } else {
+            setCompetitors(response.competitors);
+            setInterviewPrefill(null);
+          }
           setCachedPages(response.cachedPages);
           setReview(seededReview(response.competitors, response.cachedPages, brief));
         }
@@ -587,11 +596,15 @@ export default function ResearchPanel({
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ competitors }),
+        body: JSON.stringify({
+          competitors,
+          ...(interviewPrefill ? { onlyIfUninitialized: true } : {}),
+        }),
       },
       locale,
     );
     applySavedCompetitors(response);
+    setInterviewPrefill(null);
     await reloadProjectInsights();
     return response;
   }
@@ -633,11 +646,13 @@ export default function ResearchPanel({
     setScrapeResults([]);
     setRetryPages([]);
     try {
-      if (competitors.length < 3 || competitors.length > 4) {
-        throw new Error(t("needThreeCompetitors"));
-      }
-
-      const saved = await saveCompetitorList();
+      const saved = await prepareCompetitorsForMap({
+        count: competitors.length,
+        interviewPrefillPending: Boolean(interviewPrefill),
+        saveFirstMessage: t("saveInterviewCompetitorsFirst"),
+        countMessage: t("needThreeCompetitors"),
+        save: saveCompetitorList,
+      });
       const response = await apiRequest(
         `/api/projects/${projectId}/research/map`,
         MapResearchResponseSchema,
@@ -1119,6 +1134,12 @@ export default function ResearchPanel({
         <p className="mt-5 text-sm text-zinc-600">{t("loadingCompetitors")}</p>
       ) : (
         <>
+          {interviewPrefill && (
+            <div role="status" className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              <p>{t("interviewCompetitorsLoaded")}</p>
+              {interviewPrefill.truncated && <p className="mt-1">{t("interviewCompetitorsTruncated")}</p>}
+            </div>
+          )}
           <div className="mt-5 space-y-3">
             {competitors.map((competitor, index) => (
               <div
@@ -1141,9 +1162,16 @@ export default function ResearchPanel({
                     required
                     value={competitor.website}
                     placeholder="https://ejemplo.com"
+                    aria-invalid={Boolean(interviewPrefill && !competitor.website.trim())}
+                    aria-describedby={interviewPrefill && !competitor.website.trim() ? `competitor-url-error-${index}` : undefined}
                     onChange={(event) => updateCompetitor(index, "website", event.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm"
+                    className={`mt-1 w-full rounded-lg border bg-white px-3 py-2 text-sm ${interviewPrefill && !competitor.website.trim() ? "border-red-600" : "border-zinc-300"}`}
                   />
+                  {interviewPrefill && !competitor.website.trim() && (
+                    <span id={`competitor-url-error-${index}`} className="mt-1 block text-red-700">
+                      {t("completeCompetitorUrl")}
+                    </span>
+                  )}
                 </label>
                 <button
                   type="button"
@@ -1177,7 +1205,7 @@ export default function ResearchPanel({
             <button
               type="button"
               onClick={() => void mapAndProposePages()}
-              disabled={isBusy || competitors.length < 3 || competitors.length > 4}
+              disabled={isBusy || Boolean(interviewPrefill) || competitors.length < 3 || competitors.length > 4}
               className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
             >
               {isBusy

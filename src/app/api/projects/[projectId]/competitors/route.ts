@@ -10,8 +10,10 @@ import {
   getCompetitors,
   getIntakeSession,
   getProject,
+  hasSavedCompetitorList,
   saveCompetitors,
 } from "@/server/db";
+import { parseInterviewCompetitors } from "@/server/interview-competitors";
 import { normalizePublicWebUrl } from "@/server/urls";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
@@ -29,10 +31,21 @@ export async function GET(
     return Response.json({ error: "No se encontró el proyecto." }, { status: 404 });
   }
 
+  const competitors = getCompetitors(projectId);
+  const intake = getIntakeSession(projectId);
+  const interviewSuggestions =
+    competitors.length === 0 &&
+    !hasSavedCompetitorList(projectId) &&
+    intake?.status === "approved" &&
+    getBrief(projectId) !== null
+      ? parseInterviewCompetitors(intake.answers.knownCompetitors)
+      : null;
+
   return Response.json(
     CompetitorsResponseSchema.parse({
-      competitors: getCompetitors(projectId),
+      competitors,
       cachedPages: getCachedPages(projectId),
+      interviewSuggestions,
     }),
   );
 }
@@ -91,8 +104,14 @@ export async function PUT(
   }
 
   try {
-    saveCompetitors(projectId, competitors);
+    saveCompetitors(projectId, competitors, parsed.data.onlyIfUninitialized);
   } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === "La lista de competidores ya fue guardada. Recarga el proyecto para revisarla."
+    ) {
+      return Response.json({ error: error.message }, { status: 409 });
+    }
     if (
       error instanceof Error &&
       error.message === "La lista incluye un competidor que no pertenece a este proyecto."

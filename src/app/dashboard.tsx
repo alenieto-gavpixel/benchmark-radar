@@ -759,8 +759,9 @@ export default function Dashboard() {
         throw new Error(t("logoutError"));
       }
       router.replace("/login");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("logoutError"));
+    } catch {
+      setError(t("logoutError"));
+    } finally {
       setLoggingOut(false);
     }
   }

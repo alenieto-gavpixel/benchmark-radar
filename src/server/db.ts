@@ -36,7 +36,8 @@ database.exec(`
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     createdAt TEXT NOT NULL,
-    createdByRole TEXT NOT NULL DEFAULT 'dueña'
+    createdByRole TEXT NOT NULL DEFAULT 'dueña',
+    competitorListSaved INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS Brief (
@@ -117,6 +118,14 @@ database.exec(`
 const projectColumns = database.pragma("table_info(Project)") as Array<{ name: string }>;
 if (!projectColumns.some((column) => column.name === "createdByRole")) {
   database.exec("ALTER TABLE Project ADD COLUMN createdByRole TEXT NOT NULL DEFAULT 'dueña'");
+}
+if (!projectColumns.some((column) => column.name === "competitorListSaved")) {
+  database.transaction(() => {
+    database.exec("ALTER TABLE Project ADD COLUMN competitorListSaved INTEGER NOT NULL DEFAULT 0");
+    database.exec(
+      "UPDATE Project SET competitorListSaved = 1 WHERE EXISTS (SELECT 1 FROM Competitor WHERE Competitor.projectId = Project.id)",
+    );
+  })();
 }
 
 const competitorColumns = database.pragma("table_info(Competitor)") as Array<{ name: string }>;
@@ -521,14 +530,25 @@ export function getCompetitors(projectId: string): Competitor[] {
   return rows.map((row) => CompetitorSchema.parse(row));
 }
 
+export function hasSavedCompetitorList(projectId: string): boolean {
+  const row = database.prepare(
+    "SELECT competitorListSaved FROM Project WHERE id = ?",
+  ).get(projectId) as { competitorListSaved: number } | undefined;
+  return row?.competitorListSaved === 1;
+}
+
 export function saveCompetitors(
   projectId: string,
   competitors: Array<CompetitorInput & { id: string }>,
+  onlyIfUninitialized = false,
 ): void {
   const save = database.transaction(() => {
     const existing = database
       .prepare("SELECT id, website FROM Competitor WHERE projectId = ?")
       .all(projectId) as Array<{ id: string; website: string }>;
+    if (onlyIfUninitialized && (existing.length > 0 || hasSavedCompetitorList(projectId))) {
+      throw new Error("La lista de competidores ya fue guardada. Recarga el proyecto para revisarla.");
+    }
     const existingById = new Map(existing.map((competitor) => [competitor.id, competitor]));
     const submittedIds = new Set(competitors.map((competitor) => competitor.id));
 
@@ -573,9 +593,10 @@ export function saveCompetitors(
         )
         .run(competitor.id, projectId, competitor.name, competitor.website);
     }
+    database.prepare("UPDATE Project SET competitorListSaved = 1 WHERE id = ?").run(projectId);
   });
 
-  save();
+  save.immediate();
 }
 
 export function setCompetitorCanonicalWebsite(
