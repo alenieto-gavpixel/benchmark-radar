@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/i18n/provider";
+import BrandMark from "../brand-mark";
 
 export default function LoginForm({
   configurationError,
@@ -51,12 +52,12 @@ export default function LoginForm({
   }
 
   return (
-    <section className="w-full max-w-md rounded-3xl border border-zinc-200 bg-white p-7 shadow-sm sm:p-9">
-      <div className="mb-7 flex justify-end">
+    <section className="login-content">
+      <div className="login-language">
         <div
           role="group"
           aria-label={t("languageSelector")}
-          className="inline-flex rounded-xl border border-zinc-300 bg-white p-1"
+          className="language-control language-control-dark"
         >
           {(["es", "en"] as const).map((option) => (
             <button
@@ -64,11 +65,7 @@ export default function LoginForm({
               type="button"
               aria-pressed={locale === option}
               onClick={() => setLocale(option)}
-              className={`rounded-lg px-3 py-1.5 text-sm font-semibold transition ${
-                locale === option
-                  ? "bg-emerald-800 text-white"
-                  : "text-zinc-700 hover:bg-zinc-100"
-              }`}
+              className="language-option"
             >
               {option.toUpperCase()}
             </button>
@@ -76,36 +73,31 @@ export default function LoginForm({
         </div>
       </div>
 
-      <p className="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-800">
-        {t("brand")}
-      </p>
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
-        {t("loginTitle")}
-      </h1>
-      <p className="mt-2 text-sm leading-6 text-zinc-600">
-        {t("loginDescription")}
-      </p>
-
+      <div className="login-hero">
+        <p className="login-brand"><BrandMark />{t("brand")}</p>
+        <h1>{t("homeTitle")}</h1>
+      </div>
+      <div className="login-panel">
       {configurationError ? (
         <p
           role="alert"
-          className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900"
+          className="login-error"
         >
           {t("authConfigurationError")}
         </p>
       ) : (
-        <form onSubmit={submit} className="mt-7 space-y-5">
+        <form onSubmit={submit} className="login-form">
           {error && (
             <p
               role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+              className="login-error"
             >
               {error}
             </p>
           )}
           <label
             htmlFor="app-password"
-            className="block text-sm font-medium text-zinc-800"
+            className="login-label"
           >
             {t("loginPasswordLabel")}
             <input
@@ -116,18 +108,19 @@ export default function LoginForm({
               maxLength={1024}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="mt-2 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none transition focus:border-emerald-700 focus:ring-2 focus:ring-emerald-100"
+              className="login-input"
             />
           </label>
           <button
             type="submit"
             disabled={busy}
-            className="w-full rounded-xl bg-emerald-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
+            className="login-submit"
           >
-            {busy ? t("loginSubmitting") : t("loginButton")}
+            {busy ? t("loginSubmitting") : t("loginEnter")}
           </button>
         </form>
       )}
+      </div>
     </section>
   );
 }

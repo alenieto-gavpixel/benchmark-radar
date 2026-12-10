@@ -31,6 +31,7 @@ const databasePath = path.join(dataDirectory, "radar.db");
 const database = new Database(databasePath);
 
 database.pragma("journal_mode = WAL");
+database.function("normalize_dimension", { deterministic: true }, normalizeDimensionKey);
 database.exec(`
   CREATE TABLE IF NOT EXISTS Project (
     id TEXT PRIMARY KEY,
@@ -348,6 +349,7 @@ type ProjectSummaryRow = {
   createdByRole: ProjectListItem["createdByRole"];
   hasBrief: number;
   intakeStatus: ProjectListItem["intakeStatus"];
+  stage: ProjectListItem["stage"];
 };
 
 type BriefRow = {
@@ -413,17 +415,44 @@ type InsightsDatabaseRow = {
 export function listProjects(): ProjectListItem[] {
   const rows = database
     .prepare(
-      `SELECT
+      `WITH project_summary AS (
+      SELECT
         Project.id,
         Project.name,
         Project.createdAt,
         Project.createdByRole,
         CASE WHEN Brief.projectId IS NULL THEN 0 ELSE 1 END AS hasBrief,
-        COALESCE(IntakeSession.status, 'not_started') AS intakeStatus
+        COALESCE(IntakeSession.status, 'not_started') AS intakeStatus,
+        Brief.dimensions,
+        (SELECT COUNT(*) FROM Competitor WHERE Competitor.projectId = Project.id) AS competitorCount,
+        EXISTS (
+          SELECT 1 FROM Competitor c
+          WHERE c.projectId = Project.id
+          AND NOT EXISTS (SELECT 1 FROM Page p WHERE p.competitorId = c.id)
+        ) AS missingPages
       FROM Project
       LEFT JOIN Brief ON Brief.projectId = Project.id
       LEFT JOIN IntakeSession ON IntakeSession.projectId = Project.id
-      ORDER BY Project.createdAt DESC`,
+      )
+      SELECT id, name, createdAt, createdByRole, hasBrief, intakeStatus,
+        CASE
+          WHEN intakeStatus = 'review' OR (intakeStatus = 'approved' AND hasBrief = 0) THEN 'plan'
+          WHEN intakeStatus != 'approved' THEN 'entrevista'
+          WHEN competitorCount < 3 OR competitorCount > 4 THEN 'competidores'
+          WHEN NOT EXISTS (
+            SELECT 1 FROM Competitor c, json_each(project_summary.dimensions) d
+            WHERE c.projectId = project_summary.id
+            AND NOT EXISTS (
+              SELECT 1 FROM Cell cell
+              WHERE cell.competitorId = c.id
+              AND normalize_dimension(cell.dimension) = normalize_dimension(d.value)
+            )
+          ) THEN 'insights'
+          WHEN missingPages THEN 'paginas'
+          ELSE 'matriz'
+        END AS stage
+      FROM project_summary
+      ORDER BY createdAt DESC`,
     )
     .all() as ProjectSummaryRow[];
 

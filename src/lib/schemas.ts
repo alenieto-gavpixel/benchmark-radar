@@ -25,6 +25,7 @@ export const ProjectSchema = z.object({
 
 export const ProjectListItemSchema = ProjectSchema.extend({
   hasBrief: z.boolean(),
+  stage: z.enum(["entrevista", "plan", "competidores", "paginas", "matriz", "insights"]),
   intakeStatus: z.enum([
     "not_started",
     "started",

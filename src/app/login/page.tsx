@@ -16,7 +16,7 @@ async function LoginContent() {
 
 export default function LoginPage() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-5 py-12">
+    <main className="login-screen">
       <Suspense fallback={<div className="h-64 w-full max-w-md" />}>
         <LoginContent />
       </Suspense>

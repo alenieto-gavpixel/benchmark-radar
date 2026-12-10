@@ -11,6 +11,7 @@ import {
   type AppLocale,
 } from "@/lib/language";
 import ResearchPanel from "./research-panel";
+import BrandMark from "./brand-mark";
 import {
   ApiErrorSchema,
   AuthUsageResponseSchema,
@@ -99,6 +100,15 @@ function formatColombiaDate(value: string): string {
     year: "numeric",
   }).format(new Date(value));
 }
+
+const projectStages = [
+  { id: "entrevista", label: "dashboardStageInterview" },
+  { id: "plan", label: "dashboardStagePlan" },
+  { id: "competidores", label: "dashboardStageCompetitors" },
+  { id: "paginas", label: "dashboardStagePages" },
+  { id: "matriz", label: "dashboardStageMatrix" },
+  { id: "insights", label: "dashboardStageInsights" },
+] as const;
 
 function ErrorNotice({ message }: { message: string }) {
   if (!message) {
@@ -796,6 +806,7 @@ export default function Dashboard() {
         ...result.project,
         hasBrief: false,
         intakeStatus: "not_started",
+        stage: "entrevista",
       });
       setProjects((current) => [projectListItem, ...current]);
       setSelectedProjectId(result.project.id);
@@ -933,6 +944,9 @@ export default function Dashboard() {
     setSelectedProjectId(null);
     setDetail(null);
     setError("");
+    void reloadProjects().catch((cause: unknown) => {
+      setError(cause instanceof Error ? cause.message : t("loadProjectsError"));
+    });
   }
 
   function openRenameDialog(project: Project | ProjectListItem) {
@@ -1039,40 +1053,20 @@ export default function Dashboard() {
   }
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
-      <header className="flex flex-wrap items-start justify-between gap-5 border-b border-zinc-200 pb-8">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.24em] text-emerald-800">
-            {t("brand")}
-          </p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-zinc-950 sm:text-4xl">
-            {t("homeTitle")}
-          </h1>
-          <p className="mt-3 max-w-2xl text-base leading-7 text-zinc-600">
-            {t("homeDescription")}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
+    <>
+      <header className="app-header">
+        <div className="app-header-inner">
+        <div className="app-brand"><BrandMark />{t("brand")}</div>
+        <div className="app-header-actions">
           {authUsage?.role === "invitado" && (
-            <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
-              <p className="font-semibold">{t("guestMode")}</p>
-              {authUsage.usage && <p className="text-xs">{t("guestUsageRemaining", {
-                ai: authUsage.usage.aiRemaining, pages: authUsage.usage.pagesRemaining,
-              })}</p>}
+            <div role="status" className="guest-usage">
+              {authUsage.usage ? t("dashboardUsage", authUsage.usage) : t("guestMode")}
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => void logout()}
-            disabled={loggingOut}
-            className="rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-wait disabled:opacity-60"
-          >
-            {loggingOut ? t("loggingOut") : t("logout")}
-          </button>
           <div
             role="group"
             aria-label={t("languageSelector")}
-            className="inline-flex rounded-xl border border-zinc-300 bg-white p-1"
+            className="language-control"
           >
             {(["es", "en"] as const).map((option) => (
               <button
@@ -1080,31 +1074,22 @@ export default function Dashboard() {
                 type="button"
                 aria-pressed={locale === option}
                 onClick={() => setLocale(option)}
-                className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${
-                  locale === option
-                    ? "bg-emerald-800 text-white"
-                    : "text-zinc-700 hover:bg-zinc-100"
-                }`}
+                className="language-option"
               >
                 {option.toUpperCase()}
               </button>
             ))}
           </div>
-          {!selectedProjectId && (
-            <button
-              type="button"
-              onClick={() => {
-                setCreating(true);
-                setError("");
-              }}
-              className="rounded-xl bg-emerald-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-900"
-            >
-              {t("newProject")}
-            </button>
-          )}
+          <span className="header-divider" aria-hidden="true" />
+          <span className="header-avatar" aria-hidden="true">{authUsage?.role === "invitado" ? "I" : "O"}</span>
+          <button type="button" onClick={() => void logout()} disabled={loggingOut} className="logout-button">
+            {loggingOut ? t("loggingOut") : t("logout")}
+          </button>
+        </div>
         </div>
       </header>
 
+      <main className="app-main">
       <div className="mt-6">
         <ErrorNotice message={error} />
       </div>
@@ -1213,7 +1198,18 @@ export default function Dashboard() {
           )}
         </section>
       ) : (
-        <section className="mt-8 space-y-6">
+        <section className="dashboard">
+          <div className="dashboard-heading">
+            <div>
+              <p className="dashboard-eyebrow">{t("dashboardEyebrow")}</p>
+              <h1>{t("continueWhereLeft")}</h1>
+              <p className="dashboard-subtitle">{t("dashboardSubtitle")}</p>
+            </div>
+            <button type="button" className="primary-pill" onClick={() => { setCreating(true); setError(""); }}>
+              {t("newProject")}
+            </button>
+          </div>
+
           {creating && (
             <form
               onSubmit={createNewProject}
@@ -1252,110 +1248,88 @@ export default function Dashboard() {
             </form>
           )}
 
-          <div className="flex items-end justify-between gap-4">
-            <div>
-              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-800">
-                {t("savedProjects")}
-              </p>
-              <h2 className="mt-2 text-2xl font-semibold text-zinc-950">
-                {t("continueWhereLeft")}
-              </h2>
-            </div>
-            <span className="text-sm text-zinc-500">
-              {projects.length === 1
-                ? t("oneProjectCount")
-                : t("manyProjectsCount", { count: projects.length })}
-            </span>
-          </div>
-
           {loadingProjects ? (
             <p className="rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600">
               {t("loadingProjects")}
             </p>
-          ) : projects.length === 0 ? (
-            <div className="rounded-3xl border border-dashed border-zinc-300 bg-white p-8 text-center">
-              <h3 className="text-lg font-semibold text-zinc-900">{t("noProjectsYet")}</h3>
-              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-zinc-600">
-                {t("createToStart")}
-              </p>
-              {!creating && (
-                <button
-                  type="button"
-                  onClick={() => setCreating(true)}
-                  className="mt-5 rounded-xl bg-emerald-800 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900"
-                >
-                  {t("createFirstProject")}
-                </button>
-              )}
+          ) : projects.length > 0 && (
+            <>
+            <div className="dashboard-stats">
+              <div><span>{t("dashboardProjects")}</span><strong>{projects.length}</strong></div>
+              <div title={t("dashboardInProgressHint")}><span>{t("dashboardInProgress")}</span><strong>{projects.filter((project) => project.stage !== "insights" && project.intakeStatus !== "not_started").length}</strong></div>
+              <div><span>{t("dashboardMatrixReady")}</span><strong>{projects.filter((project) => project.stage === "insights").length}</strong></div>
             </div>
-          ) : (
-            <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {projects.map((project) => (
+            <ul className="project-grid">
+              {projects.map((project) => {
+                const stageIndex = projectStages.findIndex((stage) => stage.id === project.stage);
+                return (
                 <li key={project.id}>
-                  <article className="flex h-full flex-col rounded-3xl border border-zinc-200 bg-white p-5 shadow-sm transition hover:border-emerald-300 hover:shadow-md">
+                  <article className="project-card">
                     <button
                       type="button"
                       onClick={() => void openProject(project.id)}
                       disabled={busy}
-                      className="group flex w-full flex-col text-left disabled:opacity-60"
+                      className="project-card-open"
                     >
-                      <span className="flex w-full items-center justify-between gap-3">
-                        <span className="text-lg font-semibold text-zinc-950">
-                          {project.name}
-                        </span>
-                        <span className="text-emerald-800 transition group-hover:translate-x-1">
-                          →
-                        </span>
+                      <span className="project-card-name">{project.name}</span>
+                      <span className="project-card-date">{t("createdOn", { date: formatColombiaDate(project.createdAt) })}</span>
+                      {authUsage?.role === "invitado" && (
+                        <span className="project-card-owner">{t(project.createdByRole === "dueña" ? "createdByOwner" : "createdByGuest")}</span>
+                      )}
+                      <span className="project-progress" aria-hidden="true">
+                        {projectStages.map((stage, index) => (
+                          <span key={stage.id} className={index < stageIndex ? "complete" : index === stageIndex ? "current" : ""} />
+                        ))}
                       </span>
-                      <span className="mt-2 text-xs text-zinc-500">
-                        {t("createdOn", {
-                          date: formatColombiaDate(project.createdAt),
-                        })}
-                      </span>
-                      <span className="mt-2 inline-flex w-fit rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-900">
-                        {t(project.createdByRole === "dueña" ? "createdByOwner" : "createdByGuest")}
-                      </span>
-                      <span className="mt-5 inline-flex w-fit rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-700">
-                        {project.hasBrief
-                          ? t("approvedBrief")
-                          : project.intakeStatus === "awaiting_answers"
-                            ? t("interviewInProgress")
-                            : project.intakeStatus === "review"
-                              ? t("briefPendingApproval")
-                              : project.intakeStatus === "started"
-                                ? t("interviewStarted")
-                                : t("notStarted")}
+                      <span className="project-progress-label">
+                        {t("dashboardStageProgress", { stage: t(projectStages[stageIndex].label), step: stageIndex + 1 })}
                       </span>
                     </button>
-                    <div className="mt-4 flex gap-2 border-t border-zinc-100 pt-3">
+                    <details className="project-menu">
+                      <summary aria-label={t("dashboardProjectMenu", { name: project.name })}>⋯</summary>
+                      <div className="project-menu-options">
                       <button
                         type="button"
-                        onClick={() => openRenameDialog(project)}
+                        onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); openRenameDialog(project); }}
                         disabled={busy}
-                        className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
                       >
                         {t("renameProject")}
                       </button>
                       {(authUsage?.role === "dueña" || (authUsage?.role === "invitado" && project.createdByRole === "invitado")) && <button
                         type="button"
-                        onClick={() => openDeleteDialog(project)}
+                        onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); openDeleteDialog(project); }}
                         disabled={busy}
-                        className="rounded-lg border border-red-300 px-3 py-2 text-xs font-semibold text-red-800 hover:bg-red-50 disabled:opacity-50"
+                        className="project-menu-delete"
                       >
                         {t("deleteProject")}
                       </button>}
-                    </div>
+                      </div>
+                    </details>
                   </article>
                 </li>
-              ))}
+              )})}
             </ul>
+            </>
+          )}
+          {!loadingProjects && (
+            <div className="how-it-works">
+              <div><h2>{t("dashboardHowItWorks")}</h2><p>{t("dashboardHowIntro")}</p></div>
+              <ol>
+                {([
+                  ["dashboardHowTell", "dashboardHowTellText"],
+                  ["dashboardHowPlan", "dashboardHowPlanText"],
+                  ["dashboardHowResearch", "dashboardHowResearchText"],
+                  ["dashboardHowDecide", "dashboardHowDecideText"],
+                ] as const).map(([title, description], index) => (
+                  <li key={title}><span className="how-number">{index + 1}</span><div><h3>{t(title)}</h3><p>{t(description)}</p></div></li>
+                ))}
+              </ol>
+            </div>
           )}
         </section>
       )}
 
-      <footer className="mt-12 border-t border-zinc-200 pt-5 text-xs leading-5 text-zinc-500">
-        {t("footer")}
-      </footer>
+      {selectedProjectId && <footer className="mt-12 border-t border-zinc-200 pt-5 text-xs leading-5 text-zinc-500">{t("footer")}</footer>}
       {projectDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-4">
           <section
@@ -1433,5 +1407,6 @@ export default function Dashboard() {
         </div>
       )}
     </main>
+    </>
   );
 }
