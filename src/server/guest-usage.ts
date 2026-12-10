@@ -25,7 +25,7 @@ export class GuestUsageLimitError extends Error {
     super(
       category === "ai"
         ? "Llegaste al límite diario de análisis con IA para el modo invitado. El límite se restablece a medianoche, hora de Bogotá."
-        : "Llegaste al límite diario de páginas leídas para el modo invitado. El límite se restablece a medianoche, hora de Bogotá.",
+        : "Llegaste al límite diario de páginas y búsquedas para el modo invitado. El límite se restablece a medianoche, hora de Bogotá.",
     );
   }
 }

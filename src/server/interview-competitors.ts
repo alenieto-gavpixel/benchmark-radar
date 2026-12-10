@@ -20,12 +20,12 @@ function publicUrl(value: string): URL | null {
   }
 }
 
-export function parseInterviewCompetitors(answer: string): {
+export function parseInterviewCompetitors(answer: string, limit = 4): {
   competitors: InterviewCompetitor[];
   truncated: boolean;
 } {
   const lines = answer.split(/\r\n|\r|\n/).map((line) => line.trim()).filter(Boolean);
-  const competitors = lines.slice(0, 4).map((line) => {
+  const competitors = lines.slice(0, limit).map((line) => {
     const urlOnly = publicUrl(line);
     if (urlOnly) {
       return { name: urlOnly.hostname.replace(/^www\./i, ""), website: urlOnly.toString() };
@@ -44,5 +44,5 @@ export function parseInterviewCompetitors(answer: string): {
     const url = parts ? publicUrl(parts[2].trim()) : null;
     return { name, website: url?.toString() ?? "" };
   });
-  return { competitors, truncated: lines.length > 4 };
+  return { competitors, truncated: lines.length > limit };
 }

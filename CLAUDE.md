@@ -25,7 +25,7 @@ Preguntas base:
 - ¿Para quién es? (segmento, tamaño de cliente, país o mercado)
 - **¿Qué decisión quieres tomar con este benchmark?** (pregunta de investigación; es obligatoria)
 - ¿Cuál es tu propuesta de valor actual? ¿Y tu precio, si aplica?
-- ¿Qué competidores conoces? (nombre y sitio web)
+- ¿Qué competidores conoces? (opcional: nombre y sitio web; si no los conoce, se sugieren)
 - ¿Qué aspectos quieres comparar? (si no lo sabe, la app propone)
 - Restricciones: idioma, mercado, tipo de competidor (directo, alternativo o sustituto)
 
@@ -34,7 +34,7 @@ Preguntas base:
 **Salida:** un **brief de investigación** (JSON más una vista legible) con el producto, el segmento, el mercado, la pregunta de investigación y las dimensiones a comparar. El usuario lo aprueba o lo edita.
 
 ### 2. Competidores
-El usuario carga entre 3 y 4 competidores (nombre y URL). La app valida que la URL responda.
+Tras aprobar el plan, el usuario puede confirmar una búsqueda de Firecrawl y hasta un análisis con IA para sugerir hasta 6 competidores basados únicamente en resultados de búsqueda. El servidor valida las fuentes y que el sitio responda; los competidores de la entrevista aparecen primero y sin duplicados. El usuario elige y confirma entre 3 y 4 antes de guardar. Para invitados, cada búsqueda consume una unidad del límite diario de páginas.
 
 ### 3. Recolección (Firecrawl)
 - `map` del sitio de cada competidor para obtener su lista de URLs.
@@ -93,10 +93,9 @@ GUEST_DAILY_PAGE_LIMIT=
 - `Insights { projectId, findings[], gaps[], opportunities[] }`
 
 ## Alcance
-- **v1 (nivel base):** intake con repreguntas → brief → competidores → Firecrawl con caché → matriz con fuentes → insights → exportar en Markdown, CSV y Excel → proyectos guardados, editables y eliminables → deploy en EasyPanel + repo en GitHub sin credenciales. Incluye interfaz ES/EN, acceso con contraseña y acceso de invitado.
+- **v1 (nivel base):** intake con repreguntas → brief → sugerencia y selección de competidores → Firecrawl con caché → matriz con fuentes → insights → exportar en Markdown, CSV y Excel → proyectos guardados, editables y eliminables → deploy en EasyPanel + repo en GitHub sin credenciales. Incluye interfaz ES/EN, acceso con contraseña y acceso de invitado.
 - **v2 (extra):**
   - Conectar con el caso "Voz del cliente", para que los insights crucen lo que piden los clientes con lo que ofrece la competencia.
-  - Sugerir competidores automáticamente (siempre con validación del usuario).
   - Monitoreo semanal con n8n de los sitios ya cargados, avisando en Teams/Slack solo lo que cambió.
   - Plantillas de dimensiones por tipo de producto (fintech, SaaS B2B, etc.), reutilizando briefs anteriores.
 - **Fuera de alcance:**

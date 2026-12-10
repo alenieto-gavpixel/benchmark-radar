@@ -206,6 +206,11 @@ export const CachedPageSchema = z.object({
 export const CompetitorsResponseSchema = z.object({
   competitors: z.array(CompetitorSchema).max(4),
   cachedPages: z.array(CachedPageSchema),
+  interviewCompetitorCount: z.number().int().nonnegative().optional(),
+  interviewCompetitors: z.array(z.object({
+    name: z.string(),
+    website: z.string(),
+  })).max(2500).optional(),
   interviewSuggestions: z.object({
     competitors: z.array(z.object({
       name: z.string(),
@@ -215,10 +220,31 @@ export const CompetitorsResponseSchema = z.object({
   }).nullable().optional(),
 });
 
+export const SuggestedCompetitorSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  website: z.string().url().max(2000),
+  reason: z.string().trim().min(1).max(500),
+  type: z.enum(["directo", "alternativo", "sustituto"]),
+  sourceUrl: z.string().url().max(2000),
+});
+
+export const CompetitorSuggestionsResponseSchema = z.object({
+  suggestions: z.array(SuggestedCompetitorSchema).max(6),
+  discarded: z.number().int().nonnegative(),
+});
+
 export const SaveCompetitorsRequestSchema = z.object({
   competitors: z.array(CompetitorInputSchema).max(4),
   onlyIfUninitialized: z.boolean().optional(),
-}).superRefine(({ competitors }, context) => {
+  confirmedSuggestions: z.boolean().optional(),
+}).superRefine(({ competitors, confirmedSuggestions }, context) => {
+  if (confirmedSuggestions && competitors.length < 3) {
+    context.addIssue({
+      code: "custom",
+      message: "Elige entre 3 y 4 competidores antes de confirmar.",
+      path: ["competitors"],
+    });
+  }
   const ids = competitors.flatMap((competitor) => competitor.id ? [competitor.id] : []);
   if (new Set(ids).size !== ids.length) {
     context.addIssue({

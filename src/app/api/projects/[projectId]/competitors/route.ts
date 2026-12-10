@@ -33,6 +33,9 @@ export async function GET(
 
   const competitors = getCompetitors(projectId);
   const intake = getIntakeSession(projectId);
+  const interviewCompetitors = intake
+    ? parseInterviewCompetitors(intake.answers.knownCompetitors, 2500).competitors
+    : [];
   const interviewSuggestions =
     competitors.length === 0 &&
     !hasSavedCompetitorList(projectId) &&
@@ -46,6 +49,8 @@ export async function GET(
       competitors,
       cachedPages: getCachedPages(projectId),
       interviewSuggestions,
+      interviewCompetitorCount: interviewCompetitors.length,
+      interviewCompetitors,
     }),
   );
 }

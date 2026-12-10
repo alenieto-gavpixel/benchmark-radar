@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   competitors: [] as Array<{ id: string; name: string; website: string; canonicalWebsite: string | null }>,
   saved: false,
   status: "approved",
+  interview: "Entrevista — https://entrevista.example",
   saveCompetitors: vi.fn(),
 }));
 
@@ -14,7 +15,7 @@ vi.mock("@/server/db", () => ({
   getBrief: vi.fn(() => ({})),
   getIntakeSession: vi.fn(() => ({
     status: state.status,
-    answers: { knownCompetitors: "Entrevista — https://entrevista.example" },
+    answers: { knownCompetitors: state.interview },
   })),
   hasSavedCompetitorList: vi.fn(() => state.saved),
   saveCompetitors: state.saveCompetitors,
@@ -26,10 +27,23 @@ beforeEach(() => {
   state.competitors = [];
   state.saved = false;
   state.status = "approved";
+  state.interview = "Entrevista — https://entrevista.example";
   state.saveCompetitors.mockClear();
 });
 
 describe("PUT competitor suggestions", () => {
+  it("requires at least three competitors when confirming suggestions", async () => {
+    const response = await PUT(new Request("http://localhost", {
+      method: "PUT",
+      body: JSON.stringify({
+        competitors: [{ name: "Uno", website: "https://uno.example" }],
+        confirmedSuggestions: true,
+      }),
+    }), { params: Promise.resolve({ projectId: "project" }) });
+    expect(response.status).toBe(400);
+    expect(state.saveCompetitors).not.toHaveBeenCalled();
+  });
+
   it("reports a conflict if another session already saved the list", async () => {
     state.saveCompetitors.mockImplementationOnce(() => {
       throw new Error("La lista de competidores ya fue guardada. Recarga el proyecto para revisarla.");
@@ -61,6 +75,16 @@ describe("GET competitor suggestions", () => {
         truncated: false,
       },
     });
+    expect(state.saveCompetitors).not.toHaveBeenCalled();
+  });
+
+  it("makes interview entries beyond the first four available for selection", async () => {
+    state.interview = "Uno\nDos\nTres\nCuatro\nCinco";
+    const response = await GET(new Request("http://localhost"), context);
+    const payload = await response.json();
+    expect(payload.interviewSuggestions.competitors).toHaveLength(4);
+    expect(payload.interviewCompetitors.map((item: { name: string }) => item.name))
+      .toEqual(["Uno", "Dos", "Tres", "Cuatro", "Cinco"]);
     expect(state.saveCompetitors).not.toHaveBeenCalled();
   });
 

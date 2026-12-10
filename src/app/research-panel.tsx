@@ -12,6 +12,7 @@ import {
 } from "@/lib/language";
 import {
   ApiErrorSchema,
+  CompetitorSuggestionsResponseSchema,
   CompetitorsResponseSchema,
   MapResearchResponseSchema,
   MatrixCellSchema,
@@ -23,6 +24,7 @@ import {
   type CompetitorInput,
   type MapCompetitorResultSchema,
   type ScrapePageResultSchema,
+  type SuggestedCompetitorSchema,
 } from "@/lib/schemas";
 import {
   buildCsvExport,
@@ -39,6 +41,7 @@ type MapCompetitorResult = z.infer<typeof MapCompetitorResultSchema>;
 type ScrapePageResult = z.infer<typeof ScrapePageResultSchema>;
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
 type ProjectInsightsResponse = z.infer<typeof ProjectInsightsResponseSchema>;
+type SuggestedCompetitor = z.infer<typeof SuggestedCompetitorSchema>;
 type ScrapePageRequest = {
   competitorId: string;
   url: string;
@@ -68,7 +71,7 @@ async function apiRequest<TSchema extends z.ZodType>(
   locale: AppLocale = "es",
 ): Promise<z.infer<TSchema>> {
   const response = await fetch(url, init);
-  if (init?.method === "POST" && /\/research\/(map|scrape|extract|insights)$/.test(url)) {
+  if (init?.method === "POST" && (/\/research\/(map|scrape|extract|insights)$/.test(url) || /\/competitors\/suggest$/.test(url))) {
     window.dispatchEvent(new Event("guest-usage-changed"));
   }
   let payload: unknown;
@@ -104,6 +107,16 @@ function isSameDomain(candidate: URL, website: URL): boolean {
 
 function errorText(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback;
+}
+
+function sameCompetitor(a: { name: string; website: string }, b: { name: string; website: string }): boolean {
+  if (a.name.trim() && a.name.trim().toLocaleLowerCase() === b.name.trim().toLocaleLowerCase()) return true;
+  try {
+    const host = (value: string) => new URL(value).hostname.toLowerCase().replace(/^www\./, "");
+    return host(a.website) === host(b.website);
+  } catch {
+    return false;
+  }
 }
 
 function seededReview(
@@ -454,6 +467,12 @@ export default function ResearchPanel({
   }, [locale]);
   const [competitors, setCompetitors] = useState<CompetitorInput[]>([]);
   const [interviewPrefill, setInterviewPrefill] = useState<{ truncated: boolean } | null>(null);
+  const [interviewCompetitors, setInterviewCompetitors] = useState<Array<{ name: string; website: string }>>([]);
+  const [showSuggestConfirmation, setShowSuggestConfirmation] = useState(false);
+  const [suggestingCompetitors, setSuggestingCompetitors] = useState(false);
+  const [competitorSuggestions, setCompetitorSuggestions] = useState<SuggestedCompetitor[] | null>(null);
+  const [suggestionsPending, setSuggestionsPending] = useState(false);
+  const [discardedSuggestions, setDiscardedSuggestions] = useState(0);
   const [cachedPages, setCachedPages] = useState<CachedPage[]>([]);
   const [review, setReview] = useState<ReviewCompetitor[]>([]);
   const [scrapeResults, setScrapeResults] = useState<ScrapePageResult[]>([]);
@@ -482,6 +501,7 @@ export default function ResearchPanel({
       .then((response) => {
         if (active) {
           const suggestions = response.interviewSuggestions;
+          setInterviewCompetitors(response.interviewCompetitors ?? suggestions?.competitors ?? []);
           if (response.competitors.length === 0 && suggestions && suggestions.competitors.length > 0) {
             setCompetitors(suggestions.competitors);
             setInterviewPrefill({ truncated: suggestions.truncated });
@@ -590,6 +610,9 @@ export default function ResearchPanel({
     if (competitors.length > 4) {
       throw new Error(t("maxFourCompetitors"));
     }
+    if (suggestionsPending && competitors.length < 3) {
+      throw new Error(t("selectThreeOrFour"));
+    }
     const response = await apiRequest(
       `/api/projects/${projectId}/competitors`,
       CompetitorsResponseSchema,
@@ -599,12 +622,14 @@ export default function ResearchPanel({
         body: JSON.stringify({
           competitors,
           ...(interviewPrefill ? { onlyIfUninitialized: true } : {}),
+          ...(suggestionsPending ? { confirmedSuggestions: true } : {}),
         }),
       },
       locale,
     );
     applySavedCompetitors(response);
     setInterviewPrefill(null);
+    setSuggestionsPending(false);
     await reloadProjectInsights();
     return response;
   }
@@ -638,6 +663,46 @@ export default function ResearchPanel({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function requestCompetitorSuggestions() {
+    setShowSuggestConfirmation(false);
+    setBusy(true);
+    setSuggestingCompetitors(true);
+    setError("");
+    try {
+      const result = await apiRequest(
+        `/api/projects/${projectId}/competitors/suggest`,
+        CompetitorSuggestionsResponseSchema,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true, expectedSearches: 1, expectedAiCalls: 1 }),
+        },
+        locale,
+      );
+      setCompetitorSuggestions(result.suggestions);
+      setDiscardedSuggestions(result.discarded);
+      setSuggestionsPending(true);
+    } catch (cause) {
+      setError(errorText(cause, t("suggestionError")));
+    } finally {
+      setBusy(false);
+      setSuggestingCompetitors(false);
+    }
+  }
+
+  function toggleSuggestedCompetitor(suggestion: SuggestedCompetitor) {
+    setCompetitors((current) => {
+      const selected = current.some((item) => sameCompetitor(item, suggestion));
+      if (selected) return current.filter((item) => !sameCompetitor(item, suggestion));
+      if (current.length >= 4) return current;
+      return [...current, { name: suggestion.name, website: suggestion.website }];
+    });
+    setSuggestionsPending(true);
+    setReview([]);
+    setScrapeResults([]);
+    setRetryPages([]);
   }
 
   async function mapAndProposePages() {
@@ -1140,6 +1205,9 @@ export default function ResearchPanel({
               {interviewPrefill.truncated && <p className="mt-1">{t("interviewCompetitorsTruncated")}</p>}
             </div>
           )}
+          {interviewCompetitors.length === 0 && (
+            <p className="mt-5 text-sm text-zinc-600">{t("noInterviewCompetitors")}</p>
+          )}
           <div className="mt-5 space-y-3">
             {competitors.map((competitor, index) => (
               <div
@@ -1148,6 +1216,9 @@ export default function ResearchPanel({
               >
                 <label className="text-xs font-medium text-zinc-700">
                   {t("competitorName")}
+                  {interviewCompetitors.some((item) => sameCompetitor(item, competitor)) && (
+                    <span className="ml-2 rounded bg-emerald-100 px-2 py-0.5 text-emerald-900">{t("yourCompetitor")}</span>
+                  )}
                   <input
                     required
                     value={competitor.name}
@@ -1185,6 +1256,72 @@ export default function ResearchPanel({
             ))}
           </div>
 
+          {interviewCompetitors.some((item) => !competitors.some((selected) => sameCompetitor(item, selected))) && (
+            <div className="mt-4 space-y-2">
+              <p className="text-sm font-semibold">{t("additionalInterviewCompetitors")}</p>
+              {interviewCompetitors.filter((item) => !competitors.some((selected) => sameCompetitor(item, selected))).map((item, index) => (
+                <label key={`${item.name}-${item.website}-${index}`} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={false} disabled={isBusy || competitors.length >= 4}
+                    onChange={() => {
+                      setCompetitors((current) => current.length < 4 ? [...current, item] : current);
+                      setSuggestionsPending(true);
+                      setReview([]);
+                      setScrapeResults([]);
+                      setRetryPages([]);
+                    }} />
+                  <span>{item.name} · {t("yourCompetitor")}{item.website ? ` · ${item.website}` : ""}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="mt-5">
+            <button type="button" disabled={isBusy} onClick={() => setShowSuggestConfirmation(true)}
+              className="rounded-xl border border-emerald-800 px-4 py-2.5 text-sm font-semibold text-emerald-900 disabled:opacity-50">
+              {t("suggestCompetitors")}
+            </button>
+            {suggestingCompetitors && <p role="status" className="mt-2 text-sm">{t("suggestingCompetitors")}</p>}
+            {showSuggestConfirmation && (
+              <div role="group" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+                <p>{t("suggestCompetitorsCost")}</p>
+                <div className="mt-3 flex gap-3">
+                  <button type="button" disabled={isBusy} onClick={() => void requestCompetitorSuggestions()}
+                    className="rounded-lg bg-emerald-800 px-3 py-2 font-semibold text-white disabled:opacity-50">
+                    {t("confirmSuggestCompetitors")}
+                  </button>
+                  <button type="button" onClick={() => setShowSuggestConfirmation(false)} className="px-3 py-2">
+                    {t("cancelSuggestion")}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          {competitorSuggestions !== null && (
+            <div className="mt-5 space-y-3">
+              <p className="text-sm font-semibold">{t("suggestedCompetitors")}</p>
+              {competitorSuggestions.length < 3 && <p role="status" className="text-sm text-zinc-600">{t("suggestionNoResults")}</p>}
+              {discardedSuggestions > 0 && <p role="status" className="text-sm text-zinc-600">{t("suggestionDiscarded", { count: discardedSuggestions })}</p>}
+              {competitorSuggestions.map((suggestion) => {
+                const selected = competitors.some((item) => sameCompetitor(item, suggestion));
+                return (
+                  <div key={suggestion.sourceUrl} className="rounded-xl border border-zinc-200 p-4 text-sm">
+                    <label className="flex items-start gap-2 font-semibold">
+                      <input type="checkbox" checked={selected} disabled={isBusy || (!selected && competitors.length >= 4)}
+                        onChange={() => toggleSuggestedCompetitor(suggestion)} />
+                      {suggestion.name}
+                    </label>
+                    <p className="mt-1">{suggestion.reason}</p>
+                    <p className="mt-1 text-zinc-600">
+                      {suggestion.type === "directo" ? t("competitorTypeDirect") : suggestion.type === "alternativo" ? t("competitorTypeAlternative") : t("competitorTypeSubstitute")}
+                    </p>
+                    <a href={suggestion.website} target="_blank" rel="noreferrer" className="mr-3 break-all text-emerald-800 underline">{suggestion.website}</a>
+                    <a href={suggestion.sourceUrl} target="_blank" rel="noreferrer" className="text-emerald-800 underline">{t("suggestedSource")}</a>
+                  </div>
+                );
+              })}
+              {suggestionsPending && <p className="text-sm text-zinc-600">{t("selectThreeOrFour")}</p>}
+            </div>
+          )}
+
           <div className="mt-4 flex flex-wrap gap-3">
             <button
               type="button"
@@ -1197,15 +1334,15 @@ export default function ResearchPanel({
             <button
               type="button"
               onClick={() => void saveCompetitorChanges()}
-              disabled={isBusy}
+              disabled={isBusy || (suggestionsPending && (competitors.length < 3 || competitors.length > 4))}
               className="rounded-xl border border-emerald-800 px-4 py-2.5 text-sm font-semibold text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"
             >
-              {t("saveCompetitors")}
+              {suggestionsPending ? t("confirmCompetitors") : t("saveCompetitors")}
             </button>
             <button
               type="button"
               onClick={() => void mapAndProposePages()}
-              disabled={isBusy || Boolean(interviewPrefill) || competitors.length < 3 || competitors.length > 4}
+              disabled={isBusy || Boolean(interviewPrefill) || suggestionsPending || competitors.length < 3 || competitors.length > 4}
               className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
             >
               {isBusy
