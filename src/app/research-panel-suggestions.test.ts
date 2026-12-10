@@ -24,6 +24,7 @@ let container: HTMLDivElement;
 let root: Root | undefined;
 let interview: Array<{ name: string; website: string }>;
 let fetchMock: ReturnType<typeof vi.fn>;
+let returnedSuggestions: typeof suggestions;
 
 function button(text: string): HTMLButtonElement {
   const found = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === text);
@@ -40,11 +41,12 @@ async function start() {
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   interview = [];
+  returnedSuggestions = suggestions;
   container = document.createElement("div");
   document.body.append(container);
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/competitors/suggest")) return Response.json({
-      suggestions, discarded: 2, discardedDetails: [
+      suggestions: returnedSuggestions, discarded: 2, discardedDetails: [
         { name: "Rejected one", reason: "source_not_found" },
         { name: "Rejected two", reason: "website_timeout" },
       ],
@@ -75,6 +77,39 @@ afterEach(async () => {
   root = undefined;
   container.remove();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("renders eight candidates sharing a source and allows choosing up to four including interview competitors", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  interview = [{ name: "Own", website: "https://own.example/" }];
+  returnedSuggestions = Array.from({ length: 8 }, (_, index) => ({
+    name: `Company ${index + 1}`, website: `https://company${index + 1}.example/`,
+    sourceUrl: "https://review.example/comparison", reason: "Competitor", type: "directo",
+  }));
+  await start();
+  await act(async () => { button("suggestCompetitors").click(); });
+  await act(async () => { button("confirmSuggestCompetitors").click(); });
+  const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+  expect(checkboxes).toHaveLength(8);
+  expect(container.textContent).toContain("Company 8");
+  for (const checkbox of checkboxes.slice(0, 3)) {
+    await act(async () => { checkbox.click(); });
+  }
+  expect(checkboxes[0].checked).toBe(true);
+  expect(checkboxes[1].checked).toBe(true);
+  expect(checkboxes[7].disabled).toBe(true);
+  await act(async () => { checkboxes[0].click(); });
+  expect(checkboxes[7].disabled).toBe(false);
+  await act(async () => { checkboxes[7].click(); });
+  expect(checkboxes[1].checked).toBe(true);
+  expect(checkboxes[7].checked).toBe(true);
+  expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  await act(async () => { button("confirmCompetitors").click(); });
+  const call = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+  const saved = JSON.parse(String(call?.[1]?.body)) as { competitors: Array<{ name: string }> };
+  expect(saved.competitors.map((item) => item.name)).toEqual(["Own", "Company 2", "Company 3", "Company 8"]);
 });
 
 describe("competitor suggestions UI", () => {

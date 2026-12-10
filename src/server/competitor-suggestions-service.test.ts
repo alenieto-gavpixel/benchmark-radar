@@ -63,6 +63,14 @@ describe("suggestion service", () => {
       { type: "web_search_20250305", name: "web_search", max_uses: 5 },
       expect.objectContaining({ name: "submit_competitors", input_schema: expect.objectContaining({ type: "object" }) }),
     ]);
+    expect(request.system).toContain("entre 6 y 8");
+    expect(request.system).toContain("independientemente de cuántos competidores se elegirán");
+    expect(request.system).toContain("alternativas a los competidores conocidos");
+    expect(request.system).toContain("comparativas y reseñas");
+    expect(request.system).toContain("líderes del mercado, alternativas populares y nichos relevantes");
+    expect(request.system).toContain("directos e indirectos");
+    expect(request.system).toContain("Una misma fuente puede respaldar varios candidatos");
+    expect(request.system).toContain("sin inventar");
     expect(JSON.parse(request.messages[0].content)).toMatchObject({
       plan: { product: "Product", segment: "B2B", market: "Colombia" },
       interviewCompetitors: options.interview,
@@ -72,6 +80,27 @@ describe("suggestion service", () => {
       max_searches: 5, web_search_requests: 3, input_tokens: 120, output_tokens: 35, stop_reason: "tool_use",
     });
     expect(output.suggestions).toEqual([candidate]);
+  });
+
+  it.each([
+    { interview: [] },
+    { interview: options.interview },
+    { interview: Array.from({ length: 4 }, (_, index) => ({
+      name: `Known ${index + 1}`, website: `https://known${index + 1}.example/`,
+    })) },
+  ])("returns eight sourced candidates regardless of interview competitors", async ({ interview }) => {
+    const candidates = Array.from({ length: 8 }, (_, index) => ({
+      ...candidate, name: `Company ${index + 1}`, website: `https://company${index + 1}.example/`,
+      type: index % 2 ? "indirecto" : "directo",
+    }));
+    state.create.mockResolvedValue(response([
+      resultBlock, { type: "tool_use", name: "submit_competitors", input: { candidates } },
+    ]));
+    const output = await suggestCompetitors({ ...options, interview });
+    expect(output.suggestions).toHaveLength(8);
+    expect(output.suggestions.every((item) => item.sourceUrl === candidate.sourceUrl)).toBe(true);
+    expect(output.discarded).toBe(0);
+    expect(state.create).toHaveBeenCalledTimes(1);
   });
 
   it("accepts native web citations and rejects a fabricated source", async () => {

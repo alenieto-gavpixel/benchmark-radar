@@ -228,8 +228,10 @@ export const SuggestedCompetitorSchema = z.object({
   sourceUrl: z.string().url().max(2000),
 });
 
+export const MAX_COMPETITOR_SUGGESTIONS = 8;
+
 export const CompetitorSuggestionsResponseSchema = z.object({
-  suggestions: z.array(SuggestedCompetitorSchema).max(6),
+  suggestions: z.array(SuggestedCompetitorSchema).max(MAX_COMPETITOR_SUGGESTIONS),
   discarded: z.number().int().nonnegative(),
   discardedDetails: z.array(z.object({
     name: z.string().max(200),

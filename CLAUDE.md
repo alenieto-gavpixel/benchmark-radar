@@ -34,7 +34,7 @@ Preguntas base:
 **Salida:** un **brief de investigación** (JSON más una vista legible) con el producto, el segmento, el mercado, la pregunta de investigación y las dimensiones a comparar. El usuario lo aprueba o lo edita.
 
 ### 2. Competidores
-Tras aprobar el plan, el usuario puede confirmar un análisis con Claude y hasta cinco búsquedas web de Anthropic para sugerir hasta 6 competidores directos o indirectos. El servidor valida que las fuentes aparezcan en los resultados o citas de esa llamada y que el sitio oficial responda; los competidores de la entrevista aparecen primero y sin duplicados. El usuario elige y confirma entre 3 y 4 antes de guardar. Para invitados, la acción consume un análisis con IA y ninguna página. Las búsquedas web de Anthropic pueden generar costos adicionales.
+Tras aprobar el plan, el usuario puede confirmar un análisis con Claude y hasta cinco búsquedas web de Anthropic para sugerir hasta 8 competidores directos o indirectos. Se buscan entre 6 y 8 candidatos cuando existan suficientes fuentes, con consultas variadas y una mezcla de líderes, alternativas y nichos relevantes. Una misma fuente puede respaldar varios candidatos. El servidor valida que las fuentes aparezcan en los resultados o citas de esa llamada y que el sitio oficial responda; los competidores de la entrevista aparecen primero y sin duplicados. El usuario elige y confirma entre 3 y 4 antes de guardar. Para invitados, la acción consume un análisis con IA y ninguna página. Las búsquedas web de Anthropic pueden generar costos adicionales.
 
 ### 3. Recolección (Firecrawl)
 - `map` del sitio de cada competidor para obtener su lista de URLs.

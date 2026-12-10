@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildCompetitorSuggestions } from "./competitor-suggestions";
 
-const sources = Array.from({ length: 8 }, (_, index) =>
+const sources = Array.from({ length: 10 }, (_, index) =>
   `https://source.example/company${index + 1}`,
 );
 const candidate = (index: number) => ({
@@ -51,16 +51,23 @@ describe("competitor suggestions grounded in search", () => {
     expect(verify).toHaveBeenCalledTimes(2);
   });
 
-  it("works without interview competitors and limits verified suggestions to six", async () => {
-    const verify = vi.fn().mockResolvedValue({ ok: true });
+  it("accepts eight candidates sharing a source and reports the ninth valid candidate as over the limit", async () => {
+    const verify = vi.fn(async (url: string) => url.includes("company10")
+      ? { ok: false as const, reason: "website_timeout" as const }
+      : { ok: true as const });
     const output = await buildCompetitorSuggestions(sources, {
-      candidates: sources.map((_, index) => candidate(index + 1)),
+      candidates: sources.map((_, index) => ({
+        ...candidate(index + 1),
+        sourceUrl: sources[0],
+        type: index % 2 ? "indirecto" as const : "directo" as const,
+      })),
     }, [], verify);
-    expect(output.suggestions).toHaveLength(6);
-    expect(output.suggestions.map((item) => item.sourceUrl)).toEqual(sources.slice(0, 6));
+    expect(output.suggestions).toHaveLength(8);
+    expect(output.suggestions.every((item) => item.sourceUrl === sources[0])).toBe(true);
+    expect(new Set(output.suggestions.map((item) => item.type))).toEqual(new Set(["directo", "indirecto"]));
     expect(output.discardedDetails).toEqual([
-      { name: "Company 7", reason: "limit" },
-      { name: "Company 8", reason: "limit" },
+      { name: "Company 9", reason: "limit" },
+      { name: "Company 10", reason: "website_timeout" },
     ]);
   });
 

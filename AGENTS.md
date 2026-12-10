@@ -23,7 +23,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Los prompts y respuestas de selección, extracción y hallazgos usan identificadores estables `dim_*` y `comp_*`. La validación de la investigación debe pasar por el módulo compartido `src/lib/research-validation.ts`.
 
 ## Alcance
-- **v1:** interfaz ES/EN, sugerencias de competidores basadas en resultados de búsqueda web de Anthropic con confirmación del usuario, proyectos guardados que se pueden editar y eliminar, acceso con contraseña y acceso de invitado, y exportación en Markdown, CSV y Excel. Excel incluye las hojas Resumen, Comparativo, Hallazgos, Brechas, Oportunidades, Por validar y Detalle.
+- **v1:** interfaz ES/EN, hasta 8 sugerencias de competidores basadas en resultados de búsqueda web de Anthropic con confirmación del usuario, proyectos guardados que se pueden editar y eliminar, acceso con contraseña y acceso de invitado, y exportación en Markdown, CSV y Excel. Excel incluye las hojas Resumen, Comparativo, Hallazgos, Brechas, Oportunidades, Por validar y Detalle.
 
 ## Cómo trabajar en este repo
 - Nunca ejecutar llamadas reales a Firecrawl o Claude (map, scrape, propuestas, extracción) sin permiso explícito del usuario, porque gastan créditos. Para verificar, usar lint, build y pruebas sin red.

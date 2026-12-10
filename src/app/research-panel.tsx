@@ -1328,7 +1328,7 @@ export default function ResearchPanel({
               {competitorSuggestions.map((suggestion) => {
                 const selected = competitors.some((item) => sameCompetitor(item, suggestion));
                 return (
-                  <div key={suggestion.sourceUrl} className="rounded-xl border border-zinc-200 p-4 text-sm">
+                  <div key={suggestion.website} className="rounded-xl border border-zinc-200 p-4 text-sm">
                     <label className="flex items-start gap-2 font-semibold">
                       <input type="checkbox" checked={selected} disabled={isBusy || (!selected && competitors.length >= 4)}
                         onChange={() => toggleSuggestedCompetitor(suggestion)} />

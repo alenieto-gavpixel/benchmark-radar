@@ -85,8 +85,10 @@ esos lugares.
 
 Tras aprobar el plan puedes solicitar sugerencias de competidores. Antes de
 buscar se muestra el costo máximo: un análisis con IA y hasta cinco búsquedas
-web de Anthropic, que pueden generar costos adicionales. Las sugerencias provienen de resultados públicos y deben ser revisadas; se
-guardan solo al confirmar entre tres y cuatro competidores. Los competidores de
+web de Anthropic, que pueden generar costos adicionales. Se buscan entre seis y
+ocho candidatos cuando existan fuentes suficientes, mediante consultas variadas;
+una misma fuente pública puede respaldar varios candidatos. Las sugerencias deben
+ser revisadas y se guardan solo al confirmar entre tres y cuatro competidores. Los competidores de
 la entrevista son opcionales y aparecen primero. Para invitados, esta acción
 consume un análisis con IA y no descuenta páginas.
 
