@@ -10,11 +10,12 @@ No está atada a ninguna industria. Lo que cambia de un producto a otro son las 
 2. **Genérico.** No se hardcodea ningún producto, industria ni competidor. Las dimensiones de comparación salen del brief de cada proyecto.
 3. **El usuario decide.** La app propone (repreguntas, dimensiones, páginas a leer) y el usuario confirma o edita antes de cada paso costoso.
 4. **Caché.** El markdown que trae Firecrawl se guarda. No se vuelve a scrapear una página ya guardada salvo que el usuario pida "refrescar".
-5. **Secretos solo en variables de entorno.** Las claves nunca van en el repo ni llegan al navegador. `.env.local` (y cualquier `.env*` con valores) va en `.gitignore`; `.env.example` se sube sin valores.
+5. **Secretos solo en variables de entorno.** Las claves nunca van en el repo ni llegan al navegador. `.env.local` (y cualquier `.env*` con valores) va en `.gitignore`; `.env.example` se sube sin secretos.
 6. **Una pregunta manda.** Sin pregunta de investigación no se avanza. Las dimensiones y los hallazgos salen de ella.
 7. **Fecha en cada dato.** Cada matriz muestra cuándo se leyeron las páginas, porque la información pública cambia.
 8. **Solo información pública.** El radar no recibe ni procesa datos internos de la empresa que lo usa (ventas, transacciones, clientes, tickets).
 9. **Los datos de la app no se suben.** La carpeta `/data` (base SQLite y caché de Firecrawl) va en `.gitignore`.
+10. **Acceso y costos.** Hay dos roles: dueña con `APP_PASSWORD` e invitado con `GUEST_PASSWORD`. El invitado tiene límites diarios de análisis con IA y páginas configurados con `GUEST_DAILY_AI_LIMIT` y `GUEST_DAILY_PAGE_LIMIT`, en la zona `America/Bogota`, y no puede borrar proyectos ajenos. Los permisos y límites se validan siempre en el servidor.
 
 ## Flujo
 
@@ -49,7 +50,7 @@ Para cada competidor y cada dimensión, Claude devuelve:
 - Debajo, los hallazgos que **responden a la pregunta de investigación**, las brechas y oportunidades para el producto propio, y la lista de datos "No encontrado" para validar a mano.
 
 ### 6. Exportar
-En Markdown y CSV.
+En Markdown, CSV y Excel. Excel incluye las hojas Resumen, Comparativo, Hallazgos, Brechas, Oportunidades, Por validar y Detalle.
 
 ## Dimensiones
 - **Siempre:** propuesta de valor, segmento objetivo, funcionalidades clave, precios y planes.
@@ -68,7 +69,8 @@ En Markdown y CSV.
 - **SDKs:** `@anthropic-ai/sdk` y `@mendable/firecrawl-js`.
 - **Persistencia:** SQLite (`better-sqlite3`) en `/data`.
 - **Deploy:** un `Dockerfile` para EasyPanel con un volumen persistente montado en `/data`.
-- **Acceso:** una contraseña simple (`APP_PASSWORD`) para que la app desplegada no quede abierta.
+- **Acceso:** contraseña de dueña (`APP_PASSWORD`) y acceso opcional de invitado (`GUEST_PASSWORD`), con permisos y límites validados en el servidor.
+- **Investigación:** los prompts y respuestas de selección, extracción y hallazgos usan identificadores estables `dim_*` y `comp_*`. La validación de la investigación debe pasar por el módulo compartido `src/lib/research-validation.ts`.
 
 ## Variables de entorno
 ```
@@ -76,6 +78,10 @@ ANTHROPIC_API_KEY=
 ANTHROPIC_MODEL=
 FIRECRAWL_API_KEY=
 APP_PASSWORD=
+SESSION_SECRET=
+GUEST_PASSWORD=
+GUEST_DAILY_AI_LIMIT=
+GUEST_DAILY_PAGE_LIMIT=
 ```
 
 ## Modelo de datos
@@ -87,7 +93,7 @@ APP_PASSWORD=
 - `Insights { projectId, findings[], gaps[], opportunities[] }`
 
 ## Alcance
-- **v1 (nivel base):** intake con repreguntas → brief → competidores → Firecrawl con caché → matriz con fuentes → insights → exportar → proyectos guardados → deploy en EasyPanel con dominio propio y contraseña + repo en GitHub sin credenciales.
+- **v1 (nivel base):** intake con repreguntas → brief → competidores → Firecrawl con caché → matriz con fuentes → insights → exportar en Markdown, CSV y Excel → proyectos guardados, editables y eliminables → deploy en EasyPanel + repo en GitHub sin credenciales. Incluye interfaz ES/EN, acceso con contraseña y acceso de invitado.
 - **v2 (extra):**
   - Conectar con el caso "Voz del cliente", para que los insights crucen lo que piden los clientes con lo que ofrece la competencia.
   - Sugerir competidores automáticamente (siempre con validación del usuario).
@@ -98,7 +104,7 @@ APP_PASSWORD=
   - Páginas con login.
   - Precios negociados o no publicados (si dice "contactar a ventas", se registra así y no se estima).
   - Probar la experiencia real dentro de los productos de la competencia.
-  - Multiusuario y roles.
+  - Cuentas multiusuario y roles adicionales.
   - Reemplazar el discovery con clientes: el benchmark lo complementa.
 
 ## Caso de prueba
@@ -115,6 +121,10 @@ Para probar la app de punta a punta se usa un producto real, ingresado como resp
 ## Cómo trabajar en este repo
 - Empezar siempre en **modo plan**: proponer el plan y esperar aprobación antes de escribir código.
 - Nunca ejecutar llamadas reales a Firecrawl o Claude (map, scrape, propuestas, extracción) sin permiso explícito del usuario, porque gastan créditos. Para verificar, usar lint, build y pruebas sin red.
+- No abrir el navegador ni interactuar con aplicaciones locales sin permiso explícito. Benchmark Radar puede correr en un puerto distinto de 3000; nunca interactuar con aplicaciones de otros proyectos.
+- Nunca leer, mostrar ni registrar el contenido de `.env.local` ni valores de variables secretas.
+- En Windows con PowerShell, usar `npm.cmd` y `npx.cmd` si hay errores de permisos de scripts.
+- Para desbloquear el ingreso en local, ejecutar `npm run reset-login-attempts`.
 - Cada bug corregido debe incluir una prueba automática que lo cubra.
 - Hacer commits pequeños por paso del flujo.
 - Mantener un README con setup local, variables de entorno y pasos de deploy en EasyPanel.

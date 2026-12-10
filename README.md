@@ -1,25 +1,78 @@
-# Radar de competencia
+# Benchmark Radar («Ojo de Detective»)
 
-Aplicacion web generica para comparar competidores con informacion publica y fuentes trazables.
+Aplicación para realizar benchmarks de competencia con evidencia verificable.
 
 ## Desarrollo local
 
-Requisitos:
-- Node.js 22 o superior
-- Claves opcionales de Anthropic y Firecrawl para ejecutar integraciones reales
+Repositorio: https://github.com/alenieto-gavpixel/benchmark-radar.
+
+### Requisitos en Windows
+
+- Git.
+- Node.js 26 (incluye npm).
+- Visual Studio Build Tools con la carga de trabajo **Desktop development with C++**.
+- Python 3, necesario junto con las herramientas de C++ para compilar `better-sqlite3`.
+
+En PowerShell, instala las herramientas con `winget`:
 
 ```powershell
+winget install --id Git.Git --exact
+winget show --id OpenJS.NodeJS --exact --versions
+$versionNode26 = Read-Host "Escribe una versión 26 disponible en la lista"
+winget install --id OpenJS.NodeJS --exact --version $versionNode26
+winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install --id Python.Python.3.13 --exact
+```
+
+Reinicia la terminal y comprueba con `node --version` que la versión principal
+sea 26. Si instalas Visual Studio Build Tools mediante su interfaz, selecciona
+**Desktop development with C++**.
+
+### Clonar e instalar
+
+Clona el repositorio en una ruta sin espacios, por ejemplo `C:\Proyectos`:
+
+```powershell
+New-Item -ItemType Directory -Force C:\Proyectos
+Set-Location C:\Proyectos
+git clone https://github.com/alenieto-gavpixel/benchmark-radar.git
+Set-Location C:\Proyectos\benchmark-radar
 Copy-Item .env.example .env.local
 npm install
-npm test
-npm run lint
-npm run build
+```
+
+Configura `.env.local` como se indica en **Variables de entorno**. Si npm
+bloquea scripts de instalación, autoriza los de `better-sqlite3` y `esbuild`
+y vuelve a compilar:
+
+```powershell
+npm install-scripts approve better-sqlite3 esbuild
+npm rebuild
+```
+
+El proyecto ya incluye autorizaciones para las versiones fijadas de estas
+dependencias; aprobar scripts puede modificar `package.json`.
+
+Si PowerShell muestra un error de permisos al ejecutar `npm` o `npx`, usa
+`npm.cmd` o `npx.cmd` en su lugar, por ejemplo `npm.cmd install` o
+`npm.cmd run dev`.
+
+### Ejecutar y probar
+
+```powershell
 npm run dev
 ```
 
-Abre http://localhost:3000.
-`npm test` ejecuta pruebas locales con respuestas simuladas; no llama a Claude
-ni a Firecrawl.
+Abre http://localhost:3000. Si ese puerto está ocupado, Next.js usa el siguiente
+disponible (por ejemplo, 3001): utiliza la dirección que muestra la terminal.
+
+```powershell
+npm test
+```
+
+Las pruebas usan respuestas simuladas y no llaman a Claude ni a Firecrawl.
+Para desbloquear el ingreso en local tras demasiados intentos fallidos, ejecuta
+`npm run reset-login-attempts`.
 
 La interfaz permite cambiar entre español e inglés desde el selector superior;
 la elección se conserva en una cookie. El idioma de la investigación se elige
@@ -34,16 +87,19 @@ esos lugares.
 
 | Variable | Uso |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | Claude API |
-| `ANTHROPIC_MODEL` | Modelo de Claude |
-| `FIRECRAWL_API_KEY` | Map y scrape de sitios |
-| `APP_PASSWORD` | Contraseña de acceso a la app |
+| `ANTHROPIC_API_KEY` | Clave de API para los análisis con Claude |
+| `ANTHROPIC_MODEL` | Identificador del modelo de Claude que se usará |
+| `FIRECRAWL_API_KEY` | Clave de API para mapear y leer sitios con Firecrawl |
+| `APP_PASSWORD` | Contraseña de acceso de la dueña |
+| `SESSION_SECRET` | Clave aleatoria para firmar las sesiones (mínimo 32 caracteres) |
 | `GUEST_PASSWORD` | Contraseña opcional para el acceso de invitado |
 | `GUEST_DAILY_AI_LIMIT` | Llamadas diarias a Claude para invitados (por defecto 20) |
 | `GUEST_DAILY_PAGE_LIMIT` | Páginas leídas diariamente con Firecrawl para invitados (por defecto 40) |
-| `SESSION_SECRET` | Clave aleatoria para firmar las sesiones (mínimo 32 caracteres) |
 
-Las claves nunca llegan al navegador ni se guardan en el repositorio.
+Configura estas variables en `.env.local` para desarrollo o en EasyPanel para
+despliegue. Mantén las claves y contraseñas fuera del repositorio y de las
+capturas de pantalla. No uses `#`, `$` ni comillas en las contraseñas para evitar
+problemas de interpretación en archivos de entorno.
 La aplicación falla cerrada si falta `APP_PASSWORD` o `SESSION_SECRET`, o si
 `SESSION_SECRET` tiene menos de 32 caracteres. Para generar una clave local,
 ejecuta:
@@ -59,23 +115,29 @@ dura 7 días y se guarda en una cookie firmada, `httpOnly`, `sameSite=strict` y
 dirección, el ingreso se bloquea durante 15 minutos. El contador guarda una
 huella de la dirección, no la IP en claro.
 
-Si `GUEST_PASSWORD` está configurada, permite entrar como invitado. Si se
-cambia o elimina, las sesiones de invitado existentes dejan de ser válidas.
+Para activar el acceso invitado, configura `GUEST_PASSWORD` en `.env.local` o
+en EasyPanel y reinicia o implementa de nuevo la aplicación. Para revocarlo,
+elimina esa variable y reinicia o implementa de nuevo; si solo cambias la
+contraseña, revocas las sesiones existentes, pero permites nuevas entradas con
+la nueva contraseña. Al cambiarla o eliminarla, las sesiones de invitado
+existentes dejan de ser válidas.
 Usa contraseñas distintas para dueña e invitado: si coinciden, prevalece el rol
 de dueña. La dueña puede eliminar cualquier proyecto; el invitado solo puede
 eliminar proyectos creados por el rol invitado. Los proyectos anteriores a esta
 función se atribuyen a la dueña.
 
-Los límites se reinician a medianoche en `America/Bogota`. Los valores vacíos o
-ausentes usan los predeterminados; configura enteros no negativos para cambiarlos.
+Los límites son compartidos por el acceso invitado y se reinician a medianoche
+en `America/Bogota`. Un proyecto usa aproximadamente 10–14 análisis con IA,
+aunque la cantidad varía según las repreguntas, competidores y reintentos.
+Para ajustar los cupos, cambia `GUEST_DAILY_AI_LIMIT` y
+`GUEST_DAILY_PAGE_LIMIT` en el entorno y reinicia o implementa de nuevo la
+aplicación. Los valores vacíos o ausentes usan los predeterminados; configura
+enteros no negativos para cambiarlos.
 Cada llamada a Claude del invitado cuenta, incluidos los reintentos. Las páginas
 leídas o refrescadas con Firecrawl cuentan; las servidas desde caché no. Las
 lecturas se contabilizan al iniciarlas, incluso si luego fallan.
 La interfaz muestra los cupos restantes junto a «Cerrar sesión». En desarrollo
 el arranque informa únicamente la longitud de las contraseñas cargadas.
-
-En local, puedes restablecer el contador de intentos fallidos con
-`npm run reset-login-attempts`.
 
 En EasyPanel, mantén la app detrás del proxy y no expongas directamente el
 puerto de Next.js. Configura el proxy para establecer o reemplazar
@@ -186,8 +248,10 @@ SQLite y las páginas guardadas se guardan en `DATA_DIR/radar.db`. En local,
 
 ## Despliegue en EasyPanel
 
-1. Crea una aplicación desde este repositorio de GitHub y selecciona construir
-   con el `Dockerfile` de la raíz.
+1. Crea una aplicación con GitHub como fuente, selecciona este repositorio y
+   la rama `master`. Si necesitas un token de GitHub para acceder al repositorio,
+   usa uno con permisos de solo lectura y no lo guardes en el repositorio.
+   Selecciona la compilación con el `Dockerfile` de la raíz.
 2. Configura estas variables en EasyPanel (no las agregues al repositorio ni a
    la imagen):
    - `ANTHROPIC_API_KEY`
@@ -205,6 +269,9 @@ SQLite y las páginas guardadas se guardan en `DATA_DIR/radar.db`. En local,
    defines `PORT`, el servidor usa ese puerto.
 5. Asigna tu dominio a la aplicación y habilita HTTPS en EasyPanel. Para la
    comprobación de disponibilidad, usa `GET /api/health`.
+6. Para actualizar, crea un commit con los cambios revisados, haz push a la
+   rama `master` y pulsa **Implementar** en EasyPanel para reconstruir y
+   desplegar la aplicación.
 
 El contexto de Docker excluye los archivos `.env*` y la carpeta de datos. Las
 claves se inyectan solo en tiempo de ejecución mediante las variables de
@@ -214,7 +281,9 @@ EasyPanel.
 
 ```powershell
 npm run dev
+npm test
 npm run lint
 npm run build
 npm start
+npm run reset-login-attempts
 ```
