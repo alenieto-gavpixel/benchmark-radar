@@ -34,7 +34,7 @@ Preguntas base:
 **Salida:** un **brief de investigación** (JSON más una vista legible) con el producto, el segmento, el mercado, la pregunta de investigación y las dimensiones a comparar. El usuario lo aprueba o lo edita.
 
 ### 2. Competidores
-Tras aprobar el plan, el usuario puede confirmar una búsqueda de Firecrawl y hasta un análisis con IA para sugerir hasta 6 competidores basados únicamente en resultados de búsqueda. El servidor valida las fuentes y que el sitio responda; los competidores de la entrevista aparecen primero y sin duplicados. El usuario elige y confirma entre 3 y 4 antes de guardar. Para invitados, cada búsqueda consume una unidad del límite diario de páginas.
+Tras aprobar el plan, el usuario puede confirmar un análisis con Claude y hasta cinco búsquedas web de Anthropic para sugerir hasta 6 competidores directos o indirectos. El servidor valida que las fuentes aparezcan en los resultados o citas de esa llamada y que el sitio oficial responda; los competidores de la entrevista aparecen primero y sin duplicados. El usuario elige y confirma entre 3 y 4 antes de guardar. Para invitados, la acción consume un análisis con IA y ninguna página. Las búsquedas web de Anthropic pueden generar costos adicionales.
 
 ### 3. Recolección (Firecrawl)
 - `map` del sitio de cada competidor para obtener su lista de URLs.

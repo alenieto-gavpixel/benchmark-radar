@@ -17,13 +17,13 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 <!-- END:nextjs-agent-upgrade -->
 
 ## Principios (no negociables)
-- **Acceso y costos.** Hay dos roles: dueña con `APP_PASSWORD` e invitado con `GUEST_PASSWORD`. El invitado tiene límites diarios de análisis con IA y páginas configurados con `GUEST_DAILY_AI_LIMIT` y `GUEST_DAILY_PAGE_LIMIT`, en la zona `America/Bogota`, y no puede borrar proyectos ajenos. Cada búsqueda de competidores cuenta como una página. Los permisos y límites se validan siempre en el servidor.
+- **Acceso y costos.** Hay dos roles: dueña con `APP_PASSWORD` e invitado con `GUEST_PASSWORD`. El invitado tiene límites diarios de análisis con IA y páginas configurados con `GUEST_DAILY_AI_LIMIT` y `GUEST_DAILY_PAGE_LIMIT`, en la zona `America/Bogota`, y no puede borrar proyectos ajenos. Sugerir competidores consume un análisis con IA, no páginas, y usa hasta cinco búsquedas web de Anthropic. Los permisos y límites se validan siempre en el servidor.
 
 ## Arquitectura
 - Los prompts y respuestas de selección, extracción y hallazgos usan identificadores estables `dim_*` y `comp_*`. La validación de la investigación debe pasar por el módulo compartido `src/lib/research-validation.ts`.
 
 ## Alcance
-- **v1:** interfaz ES/EN, sugerencias de competidores basadas en resultados de búsqueda con confirmación del usuario, proyectos guardados que se pueden editar y eliminar, acceso con contraseña y acceso de invitado, y exportación en Markdown, CSV y Excel. Excel incluye las hojas Resumen, Comparativo, Hallazgos, Brechas, Oportunidades, Por validar y Detalle.
+- **v1:** interfaz ES/EN, sugerencias de competidores basadas en resultados de búsqueda web de Anthropic con confirmación del usuario, proyectos guardados que se pueden editar y eliminar, acceso con contraseña y acceso de invitado, y exportación en Markdown, CSV y Excel. Excel incluye las hojas Resumen, Comparativo, Hallazgos, Brechas, Oportunidades, Por validar y Detalle.
 
 ## Cómo trabajar en este repo
 - Nunca ejecutar llamadas reales a Firecrawl o Claude (map, scrape, propuestas, extracción) sin permiso explícito del usuario, porque gastan créditos. Para verificar, usar lint, build y pruebas sin red.

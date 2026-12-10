@@ -42,6 +42,22 @@ type ScrapePageResult = z.infer<typeof ScrapePageResultSchema>;
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
 type ProjectInsightsResponse = z.infer<typeof ProjectInsightsResponseSchema>;
 type SuggestedCompetitor = z.infer<typeof SuggestedCompetitorSchema>;
+type DiscardedSuggestion = z.infer<typeof CompetitorSuggestionsResponseSchema>["discardedDetails"][number];
+const discardReasonKeys: Record<DiscardedSuggestion["reason"], import("@/i18n/messages").MessageKey> = {
+  invalid_name: "discardInvalidName",
+  invalid_website: "discardInvalidWebsite",
+  invalid_source: "discardInvalidSource",
+  source_not_found: "discardSourceNotFound",
+  duplicate: "discardDuplicate",
+  limit: "discardLimit",
+  website_dns: "discardWebsiteDns",
+  website_timeout: "discardWebsiteTimeout",
+  website_unsafe: "discardWebsiteUnsafe",
+  website_not_found: "discardWebsiteNotFound",
+  website_server_error: "discardWebsiteServerError",
+  website_redirect: "discardWebsiteRedirect",
+  website_unreachable: "discardWebsiteUnreachable",
+};
 type ScrapePageRequest = {
   competitorId: string;
   url: string;
@@ -472,7 +488,7 @@ export default function ResearchPanel({
   const [suggestingCompetitors, setSuggestingCompetitors] = useState(false);
   const [competitorSuggestions, setCompetitorSuggestions] = useState<SuggestedCompetitor[] | null>(null);
   const [suggestionsPending, setSuggestionsPending] = useState(false);
-  const [discardedSuggestions, setDiscardedSuggestions] = useState(0);
+  const [discardedSuggestions, setDiscardedSuggestions] = useState<DiscardedSuggestion[]>([]);
   const [cachedPages, setCachedPages] = useState<CachedPage[]>([]);
   const [review, setReview] = useState<ReviewCompetitor[]>([]);
   const [scrapeResults, setScrapeResults] = useState<ScrapePageResult[]>([]);
@@ -677,12 +693,12 @@ export default function ResearchPanel({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ confirmed: true, expectedSearches: 1, expectedAiCalls: 1 }),
+          body: JSON.stringify({ confirmed: true, expectedMaxSearches: 5, expectedAiCalls: 1 }),
         },
         locale,
       );
       setCompetitorSuggestions(result.suggestions);
-      setDiscardedSuggestions(result.discarded);
+      setDiscardedSuggestions(result.discardedDetails);
       setSuggestionsPending(true);
     } catch (cause) {
       setError(errorText(cause, t("suggestionError")));
@@ -1299,7 +1315,16 @@ export default function ResearchPanel({
             <div className="mt-5 space-y-3">
               <p className="text-sm font-semibold">{t("suggestedCompetitors")}</p>
               {competitorSuggestions.length < 3 && <p role="status" className="text-sm text-zinc-600">{t("suggestionNoResults")}</p>}
-              {discardedSuggestions > 0 && <p role="status" className="text-sm text-zinc-600">{t("suggestionDiscarded", { count: discardedSuggestions })}</p>}
+              {discardedSuggestions.length > 0 && (
+                <div role="status" className="text-sm text-zinc-600">
+                  <p>{t("suggestionDiscarded", { count: discardedSuggestions.length })}</p>
+                  <ul className="mt-1 list-disc pl-5">
+                    {discardedSuggestions.map((item, index) => (
+                      <li key={`${item.name}-${index}`}>{item.name || t("suggestionUnnamed")}: {t(discardReasonKeys[item.reason])}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {competitorSuggestions.map((suggestion) => {
                 const selected = competitors.some((item) => sameCompetitor(item, suggestion));
                 return (
@@ -1311,7 +1336,7 @@ export default function ResearchPanel({
                     </label>
                     <p className="mt-1">{suggestion.reason}</p>
                     <p className="mt-1 text-zinc-600">
-                      {suggestion.type === "directo" ? t("competitorTypeDirect") : suggestion.type === "alternativo" ? t("competitorTypeAlternative") : t("competitorTypeSubstitute")}
+                      {suggestion.type === "directo" ? t("competitorTypeDirect") : t("competitorTypeIndirect")}
                     </p>
                     <a href={suggestion.website} target="_blank" rel="noreferrer" className="mr-3 break-all text-emerald-800 underline">{suggestion.website}</a>
                     <a href={suggestion.sourceUrl} target="_blank" rel="noreferrer" className="text-emerald-800 underline">{t("suggestedSource")}</a>

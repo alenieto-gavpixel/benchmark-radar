@@ -1,25 +1,17 @@
 import { createRequire } from "node:module";
-import type { AxiosStatic, InternalAxiosRequestConfig } from "axios";
+import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 const http = require("node:http") as typeof import("node:http");
 const https = require("node:https") as typeof import("node:https");
 const net = require("node:net") as typeof import("node:net");
-const requireFromSdk = createRequire(require.resolve("@mendable/firecrawl-js"));
-const axios = requireFromSdk("axios") as AxiosStatic;
-const { default: Firecrawl } = require("@mendable/firecrawl-js") as typeof import("@mendable/firecrawl-js");
-const request = vi.fn();
 
 beforeEach(() => {
-  request.mockReset();
   vi.spyOn(http, "request").mockImplementation(() => { throw new Error("Network disabled"); });
   vi.spyOn(https, "request").mockImplementation(() => { throw new Error("Network disabled"); });
   vi.spyOn(net.Socket.prototype, "connect").mockImplementation(() => { throw new Error("Network disabled"); });
   vi.stubGlobal("fetch", () => { throw new Error("Network disabled"); });
-  const instance = axios.create();
-  instance.defaults.adapter = async (config) => request(config);
-  vi.spyOn(axios, "create").mockReturnValue(instance);
 });
 
 afterEach(() => {
@@ -27,40 +19,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("installed Firecrawl SDK search contract", () => {
-  it("makes one v2 request and exposes the web results", async () => {
-    request.mockImplementation(async (config: InternalAxiosRequestConfig) => ({
-      config, status: 200, statusText: "OK", headers: {},
-      data: { success: true, data: { web: [{ url: "https://acme.example/", title: "Acme" }] } },
+describe("installed Anthropic SDK web search contract", () => {
+  it("sends a single request with bounded server search and structured tool input", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({
+      id: "msg_test", type: "message", role: "assistant", model: "test",
+      content: [
+        { type: "web_search_tool_result", tool_use_id: "srv1", content: [
+          { type: "web_search_result", url: "https://source.example/", title: "Source", encrypted_content: "test", page_age: null },
+        ] },
+        { type: "tool_use", id: "tool1", name: "submit_competitors", input: { candidates: [] } },
+      ],
+      stop_reason: "tool_use", stop_sequence: null,
+      usage: { input_tokens: 10, output_tokens: 5, server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 } },
     }));
-    const client = new Firecrawl({ apiKey: "test-key", maxRetries: 1 });
-    const output = await client.search("Product B2B Colombia directo competitors", {
-      sources: ["web"], limit: 20,
+    const client = new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: fetchMock });
+    const response = await client.messages.create({
+      model: "test", max_tokens: 256,
+      messages: [{ role: "user", content: "Research competitors" }],
+      tools: [
+        { type: "web_search_20250305", name: "web_search", max_uses: 5 },
+        { name: "submit_competitors", input_schema: { type: "object", properties: { candidates: { type: "array" } } } },
+      ],
     });
-    expect(request).toHaveBeenCalledTimes(1);
-    const config = request.mock.calls[0][0] as InternalAxiosRequestConfig;
-    expect(config.method).toBe("post");
-    expect(config.url).toBe("/v2/search");
-    const body = JSON.parse(String(config.data)) as Record<string, unknown>;
-    expect(body).toMatchObject({
-      query: "Product B2B Colombia directo competitors", limit: 20, sources: ["web"],
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = fetchMock.mock.calls[0][1];
+    const body = JSON.parse(String(init?.body)) as { tools: Array<{ name: string; max_uses?: number }> };
+    expect(body.tools).toEqual([
+      expect.objectContaining({ type: "web_search_20250305", name: "web_search", max_uses: 5 }),
+      expect.objectContaining({ name: "submit_competitors" }),
+    ]);
+    expect(response.content[0]).toMatchObject({
+      type: "web_search_tool_result", content: [{ url: "https://source.example/" }],
     });
-    expect(body).not.toHaveProperty("lang");
-    expect(body).not.toHaveProperty("location");
-    expect(output.web).toEqual([{ url: "https://acme.example/", title: "Acme" }]);
-  });
-
-  it.each([400, 502])("sends no retry after HTTP %s and preserves its status and details", async (status) => {
-    request.mockImplementation(async (config: InternalAxiosRequestConfig) => {
-      throw new axios.AxiosError("Bad request", "ERR_BAD_REQUEST", config, undefined, {
-        config, status, statusText: "Bad Request", headers: {},
-        data: { error: "Bad query", details: [{ message: "Invalid" }] },
-      });
-    });
-    const client = new Firecrawl({ apiKey: "test-key", maxRetries: 1 });
-    await expect(client.search("query", { sources: ["web"], limit: 20 })).rejects.toMatchObject({
-      status, message: expect.stringContaining("Bad query"), details: [{ message: "Invalid" }],
-    });
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(response.usage.server_tool_use?.web_search_requests).toBe(1);
   });
 });

@@ -6,7 +6,6 @@ const state = vi.hoisted(() => ({
   interview: "",
   status: "approved",
   role: "invitado",
-  callSearch: true,
   callAi: true,
   suggest: vi.fn(),
 }));
@@ -34,7 +33,7 @@ import { POST } from "./route";
 import { CompetitorSuggestionError, type SuggestionStage } from "@/server/competitor-suggestion-errors";
 
 const context = { params: Promise.resolve({ projectId: "project" }) };
-function request(body: unknown = { confirmed: true, expectedSearches: 1, expectedAiCalls: 1 }) {
+function request(body: unknown = { confirmed: true, expectedMaxSearches: 5, expectedAiCalls: 1 }) {
   return new Request("http://localhost", { method: "POST", body: JSON.stringify(body) });
 }
 
@@ -44,17 +43,15 @@ beforeEach(() => {
   state.interview = "";
   state.status = "approved";
   state.role = "invitado";
-  state.callSearch = true;
   state.callAi = true;
-  vi.stubEnv("FIRECRAWL_API_KEY", "test");
+  vi.stubEnv("FIRECRAWL_API_KEY", "");
   vi.stubEnv("ANTHROPIC_API_KEY", "test");
   vi.stubEnv("ANTHROPIC_MODEL", "test");
   vi.stubEnv("GUEST_DAILY_PAGE_LIMIT", "1");
   vi.stubEnv("GUEST_DAILY_AI_LIMIT", "1");
   state.suggest.mockReset().mockImplementation(async (options) => {
-    if (state.callSearch) options.beforeSearch?.();
     if (state.callAi) options.beforeAi?.();
-    return { suggestions: [], discarded: 0 };
+    return { suggestions: [], discarded: 0, discardedDetails: [] };
   });
 });
 afterEach(() => {
@@ -63,7 +60,8 @@ afterEach(() => {
 });
 
 describe("competitor suggestion route", () => {
-  it("charges one page and one AI call and rejects another request at the limit", async () => {
+  it("charges one AI call and no pages, even if the page allowance is exhausted", async () => {
+    state.pages = 1;
     expect((await POST(request(), context)).status).toBe(200);
     expect(state.pages).toBe(1);
     expect(state.ai).toBe(1);
@@ -71,10 +69,10 @@ describe("competitor suggestion route", () => {
     expect(state.suggest).toHaveBeenCalledTimes(1);
   });
 
-  it("charges the search but not AI when no AI call is started", async () => {
+  it("does not charge AI or pages when no AI call is started", async () => {
     state.callAi = false;
     expect((await POST(request(), context)).status).toBe(200);
-    expect(state.pages).toBe(1);
+    expect(state.pages).toBe(0);
     expect(state.ai).toBe(0);
   });
 
@@ -92,13 +90,14 @@ describe("competitor suggestion route", () => {
 
   it("requires explicit cost confirmation and an approved plan", async () => {
     expect((await POST(request({ confirmed: false }), context)).status).toBe(400);
+    expect((await POST(request({ confirmed: true, expectedSearches: 1, expectedAiCalls: 1 }), context)).status).toBe(400);
     state.status = "review";
     expect((await POST(request(), context)).status).toBe(409);
     expect(state.suggest).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["search", "No se pudo completar la búsqueda de competidores en Firecrawl."],
+    ["search", "No se pudo completar la búsqueda web de competidores."],
     ["ai", "No se pudo completar el análisis de competidores con IA."],
     ["validation", "No se pudieron validar los resultados de competidores."],
     ["website", "No se pudo verificar el sitio de un competidor."],

@@ -224,13 +224,21 @@ export const SuggestedCompetitorSchema = z.object({
   name: z.string().trim().min(1).max(200),
   website: z.string().url().max(2000),
   reason: z.string().trim().min(1).max(500),
-  type: z.enum(["directo", "alternativo", "sustituto"]),
+  type: z.enum(["directo", "indirecto"]),
   sourceUrl: z.string().url().max(2000),
 });
 
 export const CompetitorSuggestionsResponseSchema = z.object({
   suggestions: z.array(SuggestedCompetitorSchema).max(6),
   discarded: z.number().int().nonnegative(),
+  discardedDetails: z.array(z.object({
+    name: z.string().max(200),
+    reason: z.enum([
+      "invalid_name", "invalid_website", "invalid_source", "source_not_found", "duplicate", "limit",
+      "website_dns", "website_timeout", "website_unsafe", "website_not_found",
+      "website_server_error", "website_redirect", "website_unreachable",
+    ]),
+  })).max(30),
 });
 
 export const SaveCompetitorsRequestSchema = z.object({

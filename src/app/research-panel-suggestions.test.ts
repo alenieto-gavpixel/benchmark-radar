@@ -43,7 +43,12 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.endsWith("/competitors/suggest")) return Response.json({ suggestions, discarded: 0 });
+    if (url.endsWith("/competitors/suggest")) return Response.json({
+      suggestions, discarded: 2, discardedDetails: [
+        { name: "Rejected one", reason: "source_not_found" },
+        { name: "Rejected two", reason: "website_timeout" },
+      ],
+    });
     if (url.endsWith("/competitors") && init?.method === "PUT") {
       const body = JSON.parse(String(init.body)) as { competitors: Array<{ name: string; website: string }> };
       return Response.json({
@@ -81,6 +86,12 @@ describe("competitor suggestions UI", () => {
     expect(container.textContent).toContain("suggestCompetitorsCost");
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/competitors/suggest"))).toBe(false);
     await act(async () => { button("confirmSuggestCompetitors").click(); });
+    expect(container.textContent).toContain("Rejected one: discardSourceNotFound");
+    expect(container.textContent).toContain("Rejected two: discardWebsiteTimeout");
+    const searchCall = fetchMock.mock.calls.find(([url]) => url.endsWith("/competitors/suggest"));
+    expect(JSON.parse(String(searchCall?.[1]?.body))).toEqual({
+      confirmed: true, expectedMaxSearches: 5, expectedAiCalls: 1,
+    });
     const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
     expect(checkboxes).toHaveLength(3);
     expect(button("confirmCompetitors").disabled).toBe(true);

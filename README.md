@@ -84,16 +84,18 @@ dentro del proyecto, y eliminarlo con sus datos asociados desde cualquiera de
 esos lugares.
 
 Tras aprobar el plan puedes solicitar sugerencias de competidores. Antes de
-buscar se muestra el costo máximo: una búsqueda de Firecrawl y un análisis con
-IA. Las sugerencias provienen de resultados públicos y deben ser revisadas; se
+buscar se muestra el costo máximo: un análisis con IA y hasta cinco búsquedas
+web de Anthropic, que pueden generar costos adicionales. Las sugerencias provienen de resultados públicos y deben ser revisadas; se
 guardan solo al confirmar entre tres y cuatro competidores. Los competidores de
-la entrevista son opcionales y aparecen primero. Para invitados, cada búsqueda
-descuenta una unidad del cupo diario de páginas.
+la entrevista son opcionales y aparecen primero. Para invitados, esta acción
+consume un análisis con IA y no descuenta páginas.
 
 Si falla la sugerencia, la interfaz indica la etapa. El registro del servidor
 incluye el estado HTTP y los detalles de respuesta disponibles, con credenciales
 y encabezados sensibles ocultos. La verificación fallida de un sitio descarta
-ese candidato sin detener los demás.
+ese candidato sin detener los demás; la interfaz muestra el motivo de cada
+descarte. Se aceptan sitios públicos IPv4 o IPv6 y respuestas que requieren
+autenticación o limitan el acceso, siempre que el sitio responda.
 
 ## Variables de entorno
 
@@ -106,7 +108,7 @@ ese candidato sin detener los demás.
 | `SESSION_SECRET` | Clave aleatoria para firmar las sesiones (mínimo 32 caracteres) |
 | `GUEST_PASSWORD` | Contraseña opcional para el acceso de invitado |
 | `GUEST_DAILY_AI_LIMIT` | Llamadas diarias a Claude para invitados (por defecto 20) |
-| `GUEST_DAILY_PAGE_LIMIT` | Páginas leídas y búsquedas de competidores diarias para invitados (por defecto 40) |
+| `GUEST_DAILY_PAGE_LIMIT` | Páginas leídas diariamente con Firecrawl para invitados (por defecto 40) |
 
 Configura estas variables en `.env.local` para desarrollo o en EasyPanel para
 despliegue. Mantén las claves y contraseñas fuera del repositorio y de las
@@ -147,7 +149,7 @@ aplicación. Los valores vacíos o ausentes usan los predeterminados; configura
 enteros no negativos para cambiarlos.
 Cada llamada a Claude del invitado cuenta, incluidos los reintentos. Las páginas
 leídas o refrescadas con Firecrawl cuentan; las servidas desde caché no. Las
-lecturas y búsquedas se contabilizan al iniciarlas, incluso si luego fallan.
+lecturas se contabilizan al iniciarlas, incluso si luego fallan.
 La interfaz muestra los cupos restantes junto a «Cerrar sesión». En desarrollo
 el arranque informa únicamente la longitud de las contraseñas cargadas.
 

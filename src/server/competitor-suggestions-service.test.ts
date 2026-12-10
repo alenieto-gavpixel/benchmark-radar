@@ -1,21 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  search: vi.fn(),
-  parse: vi.fn(),
+  create: vi.fn(),
   verify: vi.fn(),
-  firecrawlOptions: undefined as unknown,
   claudeOptions: undefined as unknown,
-}));
-vi.mock("@mendable/firecrawl-js", () => ({
-  default: class {
-    search = state.search;
-    constructor(options: unknown) { state.firecrawlOptions = options; }
-  },
 }));
 vi.mock("@anthropic-ai/sdk", () => ({
   default: class {
-    messages = { parse: state.parse };
+    messages = { create: state.create };
     constructor(options: unknown) { state.claudeOptions = options; }
   },
 }));
@@ -30,65 +22,115 @@ const brief = {
   qa: [],
 };
 const options = {
-  brief, competitorType: "directo", language: "es" as const, interview: [],
-  firecrawlKey: "test", anthropicKey: "test", model: "test",
+  brief, competitorType: "directo", language: "es" as const,
+  interview: [{ name: "Own", website: "https://own.example/" }],
+  anthropicKey: "test", model: "test",
 };
+const candidate = {
+  name: "Acme", website: "https://acme.example/", sourceUrl: "https://news.example/acme",
+  reason: "B2B product", type: "indirecto",
+};
+function response(content: unknown[], stopReason = "tool_use") {
+  return {
+    content, stop_reason: stopReason,
+    usage: { input_tokens: 120, output_tokens: 35, server_tool_use: { web_search_requests: 3 } },
+  };
+}
+const resultBlock = {
+  type: "web_search_tool_result",
+  content: [{ type: "web_search_result", url: "https://news.example/acme", title: "Acme" }],
+};
+const finalBlock = { type: "tool_use", name: "submit_competitors", input: { candidates: [candidate] } };
 
 beforeEach(() => {
-  state.search.mockReset();
-  state.parse.mockReset();
-  state.verify.mockReset().mockResolvedValue(true);
+  state.create.mockReset();
+  state.verify.mockReset().mockResolvedValue({ ok: true });
 });
+afterEach(() => vi.restoreAllMocks());
 
 describe("suggestion service", () => {
-  it("uses only the search results, disables retries, and charges each started call", async () => {
-    state.search.mockResolvedValue({
-      web: [{ url: "https://acme.example/", title: "Acme", description: "B2B product" }],
-    });
-    state.parse.mockResolvedValue({ parsed_output: { candidates: [
-      { resultId: "result_1", name: "Acme", reason: "B2B product", type: "directo" },
-      { resultId: "result_2", name: "Invented", reason: "Other", type: "directo" },
-    ] } });
-    const beforeSearch = vi.fn();
+  it("uses one call with five searches, grounded sources and logged usage", async () => {
+    state.create.mockResolvedValue(response([
+      { type: "text", text: "Searching", citations: [] }, resultBlock, finalBlock,
+    ]));
+    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const beforeAi = vi.fn();
-    const output = await suggestCompetitors({ ...options, beforeSearch, beforeAi });
-    expect(state.search).toHaveBeenCalledWith(
-      expect.stringContaining("Product B2B Colombia directo"), expect.objectContaining({ sources: ["web"] }),
-    );
-    expect(state.firecrawlOptions).toMatchObject({ maxRetries: 1 });
+    const output = await suggestCompetitors({ ...options, beforeAi });
+    const request = state.create.mock.calls[0][0];
+    expect(state.create).toHaveBeenCalledTimes(1);
     expect(state.claudeOptions).toMatchObject({ maxRetries: 0 });
-    expect(beforeSearch).toHaveBeenCalledTimes(1);
+    expect(request.tools).toEqual([
+      { type: "web_search_20250305", name: "web_search", max_uses: 5 },
+      expect.objectContaining({ name: "submit_competitors", input_schema: expect.objectContaining({ type: "object" }) }),
+    ]);
+    expect(JSON.parse(request.messages[0].content)).toMatchObject({
+      plan: { product: "Product", segment: "B2B", market: "Colombia" },
+      interviewCompetitors: options.interview,
+    });
     expect(beforeAi).toHaveBeenCalledTimes(1);
-    expect(output.suggestions).toEqual([expect.objectContaining({ name: "Acme", sourceUrl: "https://acme.example/" })]);
+    expect(log).toHaveBeenCalledWith("[claude:competitor-suggestions]", {
+      max_searches: 5, web_search_requests: 3, input_tokens: 120, output_tokens: 35, stop_reason: "tool_use",
+    });
+    expect(output.suggestions).toEqual([candidate]);
+  });
+
+  it("accepts native web citations and rejects a fabricated source", async () => {
+    const citation = { type: "web_search_result_location", url: candidate.sourceUrl };
+    state.create.mockResolvedValue(response([
+      { type: "text", text: "Evidence", citations: [citation] },
+      { type: "tool_use", name: "submit_competitors", input: { candidates: [
+        candidate, { ...candidate, name: "Fake", website: "https://fake.example/", sourceUrl: "https://fake.example/source" },
+      ] } },
+    ]));
+    const output = await suggestCompetitors(options);
+    expect(output.suggestions).toEqual([candidate]);
     expect(output.discarded).toBe(1);
   });
 
-  it("does not start or charge an AI analysis if the search returns no results", async () => {
-    state.search.mockResolvedValue({ web: [] });
-    const beforeSearch = vi.fn();
-    const beforeAi = vi.fn();
-    expect(await suggestCompetitors({ ...options, beforeSearch, beforeAi })).toEqual({ suggestions: [], discarded: 0 });
-    expect(beforeSearch).toHaveBeenCalledTimes(1);
-    expect(beforeAi).not.toHaveBeenCalled();
-    expect(state.parse).not.toHaveBeenCalled();
+  it.each(["pause_turn", "max_tokens", "refusal"])("does not continue or accept an incomplete %s response", async (stopReason) => {
+    state.create.mockResolvedValue(response([resultBlock, finalBlock], stopReason));
+    await expect(suggestCompetitors(options)).rejects.toMatchObject({ stage: "validation" });
+    expect(state.create).toHaveBeenCalledTimes(1);
+    expect(state.verify).not.toHaveBeenCalled();
   });
 
-  it("distinguishes AI, validation and website failures", async () => {
-    state.search.mockResolvedValue({
-      web: [{ url: "https://acme.example/", title: "Acme", description: "B2B product" }],
-    });
-    state.parse.mockRejectedValueOnce(new Error("model unavailable"));
-    await expect(suggestCompetitors(options)).rejects.toMatchObject({
-      stage: "ai", original: { message: "model unavailable" },
-    });
-    state.parse.mockResolvedValueOnce({ parsed_output: null });
+  it("surfaces search tool errors and malformed or unverifiable output", async () => {
+    state.create.mockResolvedValueOnce(response([
+      { type: "web_search_tool_result", content: { type: "web_search_tool_result_error", error_code: "unavailable" } },
+      finalBlock,
+    ], "end_turn"));
+    await expect(suggestCompetitors(options)).rejects.toMatchObject({ stage: "search" });
+    state.create.mockResolvedValueOnce(response([resultBlock, { type: "tool_use", name: "submit_competitors", input: { candidates: "invalid" } }]));
     await expect(suggestCompetitors(options)).rejects.toMatchObject({ stage: "validation" });
-    state.parse.mockResolvedValueOnce({ parsed_output: { candidates: [
-      { resultId: "result_1", name: "Acme", reason: "B2B", type: "directo" },
-    ] } });
+    state.create.mockResolvedValueOnce(response([resultBlock, finalBlock]));
     state.verify.mockRejectedValueOnce(new Error("verification failed"));
-    await expect(suggestCompetitors(options)).rejects.toMatchObject({
-      stage: "website", original: { message: "verification failed" },
+    await expect(suggestCompetitors(options)).rejects.toMatchObject({ stage: "website" });
+  });
+
+  it("returns no candidates when searches yield no sources", async () => {
+    state.create.mockResolvedValue(response([
+      { type: "web_search_tool_result", content: [] }, finalBlock,
+    ]));
+    await expect(suggestCompetitors(options)).resolves.toEqual({
+      suggestions: [], discarded: 1,
+      discardedDetails: [{ name: "Acme", reason: "source_not_found" }],
     });
+    expect(state.verify).not.toHaveBeenCalled();
+  });
+
+  it("rejects missing or multiple final tool calls", async () => {
+    state.create.mockResolvedValueOnce(response([resultBlock]));
+    await expect(suggestCompetitors(options)).rejects.toMatchObject({ stage: "validation" });
+    state.create.mockResolvedValueOnce(response([resultBlock, finalBlock, finalBlock]));
+    await expect(suggestCompetitors(options)).rejects.toMatchObject({ stage: "validation" });
+  });
+
+  it("rejects reported search usage beyond the authorized maximum", async () => {
+    state.create.mockResolvedValue({
+      ...response([resultBlock, finalBlock]),
+      usage: { input_tokens: 1, output_tokens: 1, server_tool_use: { web_search_requests: 6 } },
+    });
+    await expect(suggestCompetitors(options)).rejects.toMatchObject({ stage: "validation" });
+    expect(state.verify).not.toHaveBeenCalled();
   });
 });

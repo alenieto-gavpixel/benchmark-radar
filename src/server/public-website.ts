@@ -1,41 +1,72 @@
-import { resolve4 } from "node:dns/promises";
+import { resolve4, resolve6 } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { BlockList } from "node:net";
-import { normalizePublicWebUrl } from "@/server/urls";
+import { isIP } from "node:net";
+import { isPublicIpAddress, normalizePublicWebUrl } from "@/server/urls";
 import { logSuggestionFailure } from "@/server/competitor-suggestion-errors";
 
-const blocked = new BlockList();
-for (const [address, prefix] of [
-  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10],
-  ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
-  ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.168.0.0", 16],
-  ["192.31.196.0", 24], ["192.52.193.0", 24], ["192.88.99.0", 24], ["192.175.48.0", 24],
-  ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24],
-  ["224.0.0.0", 4], ["240.0.0.0", 4],
-] as const) {
-  blocked.addSubnet(address, prefix);
+export type WebsiteFailureReason =
+  | "website_dns"
+  | "website_timeout"
+  | "website_unsafe"
+  | "website_not_found"
+  | "website_server_error"
+  | "website_redirect"
+  | "website_unreachable";
+
+export type WebsiteVerification =
+  | { ok: true }
+  | { ok: false; reason: WebsiteFailureReason };
+
+class WebsiteVerificationError extends Error {
+  constructor(readonly reason: WebsiteFailureReason, message: string, readonly original?: unknown) {
+    super(message);
+  }
 }
 
-async function check(url: URL, method: "HEAD" | "GET"): Promise<{ status: number; location?: string; body?: string }> {
-  if (url.port && url.port !== "80" && url.port !== "443") {
-    throw new Error("El sitio usa un puerto no permitido.");
+type Address = { address: string; family: 4 | 6 };
+type SiteResponse = { status: number; location?: string; body?: string };
+const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+async function publicAddresses(url: URL): Promise<Address[]> {
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  const family = isIP(hostname);
+  if (family === 4 || family === 6) {
+    if (!isPublicIpAddress(hostname)) throw new WebsiteVerificationError("website_unsafe", "La dirección no es pública.");
+    return [{ address: hostname, family }];
   }
-  const addresses = await resolve4(url.hostname);
-  if (addresses.length === 0 || addresses.some((address) => blocked.check(address))) {
-    throw new Error("El sitio no resuelve exclusivamente a direcciones públicas.");
+  const results = await Promise.allSettled([resolve4(hostname), resolve6(hostname)]);
+  const addresses: Address[] = [];
+  for (const [index, result] of results.entries()) {
+    if (result.status === "rejected") {
+      const error = result.reason;
+      if (error instanceof Error && "code" in error && (error.code === "ENODATA" || error.code === "ENOTFOUND")) continue;
+      throw new WebsiteVerificationError("website_dns", "No se pudo resolver el dominio.", error);
+    }
+    const expectedFamily = index === 0 ? 4 : 6;
+    for (const address of result.value) {
+      if (isIP(address) !== expectedFamily || !isPublicIpAddress(address)) {
+        throw new WebsiteVerificationError("website_unsafe", "El sitio no resuelve exclusivamente a direcciones públicas.");
+      }
+      addresses.push({ address, family: expectedFamily });
+    }
   }
-  const address = addresses[0];
+  if (addresses.length === 0) throw new WebsiteVerificationError("website_dns", "El dominio no tiene direcciones disponibles.");
+  return addresses;
+}
+
+function requestAddress(url: URL, method: "HEAD" | "GET", { address, family }: Address): Promise<SiteResponse> {
   return new Promise((resolve, reject) => {
     const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
       method,
-      headers: method === "GET" ? { range: "bytes=0-0" } : undefined,
-      lookup: (_host, _options, callback) => callback(null, address, 4),
+      headers: { "user-agent": USER_AGENT, ...(method === "GET" ? { range: "bytes=0-0" } : {}) },
+      family,
+      lookup: (_host, _options, callback) => callback(null, address, family),
       signal: AbortSignal.timeout(8000),
     }, (response) => {
       const status = response.statusCode ?? 0;
       const location = response.headers.location;
-      if (method === "GET" && status >= 400) {
+      if (method === "GET" && (status === 404 || status === 410 || status >= 500)) {
         const chunks: Buffer[] = [];
         let length = 0;
         response.on("data", (chunk: Buffer) => {
@@ -56,35 +87,77 @@ async function check(url: URL, method: "HEAD" | "GET"): Promise<{ status: number
   });
 }
 
-export async function verifyPublicWebsite(value: string): Promise<boolean> {
+async function check(url: URL, method: "HEAD" | "GET"): Promise<SiteResponse> {
+  if (url.port && url.port !== "80" && url.port !== "443") {
+    throw new WebsiteVerificationError("website_unsafe", "El sitio usa un puerto no permitido.");
+  }
+  const addresses = await publicAddresses(url);
+  let lastError: unknown;
+  for (const address of addresses) {
+    try {
+      return await requestAddress(url, method, address);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  const timedOut = lastError instanceof Error && (lastError.name === "AbortError" || lastError.name === "TimeoutError");
+  throw new WebsiteVerificationError(timedOut ? "website_timeout" : "website_unreachable", "El sitio no respondió.", lastError);
+}
+
+export async function verifyPublicWebsite(value: string): Promise<WebsiteVerification> {
   try {
-    let url = normalizePublicWebUrl(value);
+    let url: URL;
+    try {
+      url = normalizePublicWebUrl(value);
+    } catch (error) {
+      throw new WebsiteVerificationError("website_unsafe", "La URL no pertenece a un sitio público.", error);
+    }
     const visited = new Set<string>();
     for (let redirects = 0; redirects <= 5; redirects += 1) {
-      if (visited.has(url.toString())) {
-        logSuggestionFailure("website", new Error("El sitio tiene un ciclo de redirecciones."));
-        return false;
-      }
+      if (visited.has(url.toString())) throw new WebsiteVerificationError("website_redirect", "El sitio tiene un ciclo de redirecciones.");
       visited.add(url.toString());
-      let response = await check(url, "HEAD");
-      if ([403, 405, 501].includes(response.status)) response = await check(url, "GET");
+      let head: SiteResponse | undefined;
+      try {
+        head = await check(url, "HEAD");
+      } catch (error) {
+        if (!(error instanceof WebsiteVerificationError) || ["website_dns", "website_unsafe"].includes(error.reason)) throw error;
+      }
+      let response = head;
+      if (!head || head.status >= 400 || head.status < 200) {
+        try {
+          response = await check(url, "GET");
+        } catch (error) {
+          if (head && head.status >= 400 && head.status < 500 && head.status !== 404 && head.status !== 410 &&
+              error instanceof WebsiteVerificationError && ["website_timeout", "website_unreachable"].includes(error.reason)) {
+            return { ok: true };
+          }
+          throw error;
+        }
+      }
+      if (!response) throw new WebsiteVerificationError("website_unreachable", "El sitio no respondió.");
+      if (response.status >= 500 && (!head || head.status < 500)) response = await check(url, "GET");
       if ([301, 302, 303, 307, 308].includes(response.status) && response.location) {
-        url = normalizePublicWebUrl(new URL(response.location, url).toString());
+        try {
+          url = normalizePublicWebUrl(new URL(response.location, url).toString());
+        } catch (error) {
+          throw new WebsiteVerificationError("website_unsafe", "La redirección no apunta a un sitio público.", error);
+        }
         continue;
       }
-      if (response.status < 200 || response.status >= 300) {
-        logSuggestionFailure("website", Object.assign(new Error("El sitio no respondió correctamente."), {
+      if (response.status === 404 || response.status === 410 || response.status >= 500 || response.status < 200) {
+        const reason = response.status === 404 || response.status === 410 ? "website_not_found" :
+          response.status >= 500 ? "website_server_error" : "website_unreachable";
+        const error = Object.assign(new Error("El sitio no respondió correctamente."), {
           status: response.status,
           ...(response.body !== undefined ? { response: { data: response.body } } : {}),
-        }));
-        return false;
+        });
+        throw new WebsiteVerificationError(reason, error.message, error);
       }
-      return true;
+      return { ok: true };
     }
-    logSuggestionFailure("website", new Error("El sitio excede el máximo de redirecciones."));
-    return false;
+    throw new WebsiteVerificationError("website_redirect", "El sitio excede el máximo de redirecciones.");
   } catch (error) {
-    logSuggestionFailure("website", error);
-    return false;
+    logSuggestionFailure("website", error instanceof WebsiteVerificationError ? error.original ?? error : error);
+    return { ok: false, reason: error instanceof WebsiteVerificationError ? error.reason : "website_unreachable" };
   }
 }
