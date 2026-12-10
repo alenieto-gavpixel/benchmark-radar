@@ -3,18 +3,20 @@ import { act, createElement } from "react";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { translate, type MessageKey } from "@/i18n/messages";
 
 const state = vi.hoisted(() => ({
   replace: vi.fn(),
   setLocale: vi.fn(),
-  t: (key: string) => key,
+  locale: "es" as "es" | "en",
+  t: (key: MessageKey): string => key,
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: state.replace }),
 }));
 vi.mock("@/i18n/provider", () => ({
-  useI18n: () => ({ locale: "es", setLocale: state.setLocale, t: state.t }),
+  useI18n: () => ({ locale: state.locale, setLocale: state.setLocale, t: state.t }),
 }));
 
 import Dashboard from "./dashboard";
@@ -41,6 +43,8 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   state.replace.mockReset();
   state.setLocale.mockReset();
+  state.locale = "es";
+  state.t = (key) => key;
   container = document.createElement("div");
   document.body.append(container);
   fetchMock = vi.fn(async (url: string) => {
@@ -59,6 +63,50 @@ afterEach(async () => {
 });
 
 describe("logout button", () => {
+  it.each([
+    { locale: "es" as const, idle: "Cerrar sesión", pending: "Cerrando sesión...", error: "No se pudo cerrar la sesión. Inténtalo de nuevo.", newProject: "Nuevo proyecto" },
+    { locale: "en" as const, idle: "Sign out", pending: "Signing out...", error: "Could not sign out. Please try again.", newProject: "New project" },
+  ])("uses the real $locale labels during unrelated work and a failed logout", async ({ locale, idle, pending, error, newProject }) => {
+    let finishCreate!: (response: Response) => void;
+    let finishLogout!: (response: Response) => void;
+    state.locale = locale;
+    state.t = (key) => translate(locale, key);
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/projects" && init?.method === "POST") {
+        return new Promise<Response>((resolve) => { finishCreate = resolve; });
+      }
+      if (url === "/api/auth/logout") {
+        return new Promise<Response>((resolve) => { finishLogout = resolve; });
+      }
+      if (url === "/api/projects") return Response.json({ projects: [] });
+      if (url === "/api/auth/usage") return Response.json({ role: "dueña", usage: null });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    container.innerHTML = renderToString(createElement(Dashboard));
+    expect(button(idle).disabled).toBe(false);
+    await act(async () => { root = hydrateRoot(container, createElement(Dashboard)); });
+    expect(button(idle).disabled).toBe(false);
+    await act(async () => { button(newProject).click(); });
+    const input = container.querySelector<HTMLInputElement>("#project-name");
+    if (!input) throw new Error("Project name field not found");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "Example");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const form = container.querySelector("form");
+    if (!form) throw new Error("Project form not found");
+    await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(button(idle).disabled).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/auth/logout", expect.anything());
+    await act(async () => { button(idle).click(); });
+    expect(button(pending).disabled).toBe(true);
+    await act(async () => { finishLogout(new Response(null, { status: 500 })); });
+    expect(button(idle).disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(error);
+    expect(state.replace).not.toHaveBeenCalled();
+    await act(async () => { finishCreate(Response.json({ error: "test error" }, { status: 500 })); });
+  });
+
   it("stays enabled during server rendering, hydration and unrelated actions", async () => {
     let finishCreate!: (response: Response) => void;
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
@@ -125,6 +173,24 @@ describe("logout button", () => {
     await act(async () => { button("logout").click(); });
     expect(state.replace).toHaveBeenCalledWith("/login");
     expect(button("logout").disabled).toBe(false);
+  });
+
+  it("shows the real Spanish loading label and redirects after a successful logout", async () => {
+    let finish!: (response: Response) => void;
+    state.t = (key) => translate("es", key);
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/auth/logout") return new Promise<Response>((resolve) => { finish = resolve; });
+      if (url === "/api/projects") return Response.json({ projects: [] });
+      if (url === "/api/auth/usage") return Response.json({ role: "dueña", usage: null });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    await hydrateDashboard();
+    await act(async () => { button("Cerrar sesión").click(); });
+    expect(button("Cerrando sesión...").disabled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+    await act(async () => { finish(Response.json({ authenticated: false })); });
+    expect(state.replace).toHaveBeenCalledWith("/login");
+    expect(button("Cerrar sesión").disabled).toBe(false);
   });
 
   it("recovers and shows a localized error when the logout request fails", async () => {
