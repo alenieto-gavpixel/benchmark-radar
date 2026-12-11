@@ -229,7 +229,12 @@ servidor verifica que cada URL propuesta aparezca en el map y que cada dimensió
 exista en el plan.
 
 Antes de leer páginas, revisa la selección, quita propuestas o agrega URLs
-manuales del mismo dominio y confirma el total. La interfaz informa el resultado
+manuales del mismo dominio y confirma el total. Las propuestas, enlaces manuales,
+origen y selección se guardan como borrador al modificar la revisión, y se
+restauran al abrir el proyecto. El servidor registra por competidor los conteos
+de URLs del mapa, descartes por dominio, formato o calidad y propuestas recibidas
+y validadas; estos datos ayudan a distinguir un mapa vacío de un filtrado o una
+propuesta sin resultados válidos. La interfaz informa el resultado
 por página, los caracteres obtenidos y alerta cuando hay menos de 500. Los
 markdown y sus fechas, dimensiones y URLs se guardan en SQLite. Una página
 guardada se reutiliza sin llamar a Firecrawl; el botón **Refrescar selección**

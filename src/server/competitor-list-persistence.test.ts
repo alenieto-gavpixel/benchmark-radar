@@ -56,4 +56,26 @@ describe("saved competitor list", () => {
       "La lista de competidores ya fue guardada.",
     );
   });
+
+  it("persists page review drafts and removes them when the competitor changes site", () => {
+    const projectId = "72a8ea34-3f53-4d60-9549-3d4aa4f1773e";
+    const competitorId = "72a8ea34-3f53-4d60-9549-3d4aa4f1773f";
+    db.createProject({ id: projectId, name: "Test", createdAt: "2026-01-01T00:00:00.000Z", createdByRole: "dueña" });
+    db.saveCompetitors(projectId, [{ id: competitorId, name: "Competitor", website: "https://example.com/" }]);
+    const draft = {
+      competitorId, mapUrlCount: 9, acceptedUrlCount: 5, error: null,
+      pages: [
+        { url: "https://example.com/pricing", dimensions: ["Precio"], selected: false, source: "Claude" as const },
+        { url: "https://example.com/help", dimensions: ["Soporte"], selected: true, source: "Manual" as const },
+      ],
+    };
+    db.savePageReviews([draft]);
+    expect(db.getPageReviews(projectId)).toEqual([draft]);
+    db.saveCompetitors(projectId, [{ id: competitorId, name: "Competitor", website: "https://other.example/" }]);
+    expect(db.getPageReviews(projectId)).toEqual([]);
+    db.savePageReviews([{ ...draft, pages: [] }]);
+    db.deleteProject(projectId);
+    expect(database.prepare("SELECT COUNT(*) AS count FROM PageReview WHERE competitorId = ?").get(competitorId))
+      .toEqual({ count: 0 });
+  });
 });

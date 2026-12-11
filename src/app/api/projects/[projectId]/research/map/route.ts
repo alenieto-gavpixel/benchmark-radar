@@ -6,8 +6,11 @@ import {
 import {
   getBrief,
   getCompetitors,
+  getCachedPages,
   getIntakeSession,
   getProject,
+  getPageReviews,
+  savePageReviews,
   setCompetitorCanonicalWebsite,
 } from "@/server/db";
 import { ClaudeConfigurationError, proposeResearchPages } from "@/server/claude";
@@ -159,6 +162,10 @@ export async function POST(
             urls: [],
             mapUrlCount: result.links.length,
             acceptedUrlCount: 0,
+            domainRejectedCount: rejectedByDomain,
+            invalidRejectedCount: rejectedAsInvalid,
+            qualityRejectedCount: quality.rejected.length,
+            mapFailed: false,
             error,
           };
         }
@@ -170,6 +177,10 @@ export async function POST(
           urls: [...pages.keys()],
           mapUrlCount: result.links.length,
           acceptedUrlCount: pages.size,
+          domainRejectedCount: rejectedByDomain,
+          invalidRejectedCount: rejectedAsInvalid,
+          qualityRejectedCount: quality.rejected.length,
+          mapFailed: false,
           error: null,
         };
       } catch (error) {
@@ -180,6 +191,10 @@ export async function POST(
           urls: [],
           mapUrlCount: 0,
           acceptedUrlCount: 0,
+          domainRejectedCount: 0,
+          invalidRejectedCount: 0,
+          qualityRejectedCount: 0,
+          mapFailed: true,
           error: publicError(error, firecrawlApiKey),
         };
       }
@@ -199,7 +214,63 @@ export async function POST(
   });
 
   const readyForClaude = mapped.filter((item) => item.urls.length > 0);
+  function logDiagnostics(proposals: Awaited<ReturnType<typeof proposeResearchPages>>, aiFailed = false) {
+    const proposedById = new Map(proposals.map((proposal) => [proposal.competitorId, proposal]));
+    console.info("[research:page-diagnostics]", {
+      competitors: mapped.map((item) => {
+        const proposal = proposedById.get(item.competitor.id);
+        return {
+          competitorId: item.competitor.id,
+          map_received: item.mapUrlCount,
+          map_failed: item.mapFailed,
+          rejected_domain: item.domainRejectedCount,
+          rejected_invalid: item.invalidRejectedCount,
+          rejected_quality: item.qualityRejectedCount,
+          ai_received: proposal?.receivedCount ?? null,
+          ai_valid: proposal?.pages.length ?? null,
+          ai_failed: aiFailed && item.urls.length > 0,
+        };
+      }),
+    });
+  }
+  function saveResults(proposals: Awaited<ReturnType<typeof proposeResearchPages>>) {
+    const previous = new Map(getPageReviews(projectId).map((review) => [review.competitorId, review]));
+    const cached = getCachedPages(projectId);
+    const proposedById = new Map(proposals.map((proposal) => [proposal.competitorId, proposal]));
+    const reviews = mapped.map((item) => {
+      const old = previous.get(item.competitor.id);
+      const proposal = proposedById.get(item.competitor.id);
+      const pages = new Map(
+        (old?.pages ?? cached.filter((page) => page.competitorId === item.competitor.id)
+          .map((page) => ({ url: page.url, dimensions: page.dimensions, selected: false, source: "Guardada" as const })))
+          .map((page) => [page.url, page]),
+      );
+      for (const page of proposal?.pages ?? []) {
+        if (!pages.has(page.url) || (!old && pages.get(page.url)?.source === "Guardada")) {
+          pages.set(page.url, { ...page, selected: true, source: "Claude" });
+        }
+      }
+      const error = item.error ?? (proposal?.issues.join(" ") || null);
+      return {
+        competitorId: item.competitor.id,
+        pages: [...pages.values()],
+        mapUrlCount: item.mapUrlCount,
+        acceptedUrlCount: item.acceptedUrlCount,
+        error,
+      };
+    });
+    logDiagnostics(proposals);
+    savePageReviews(reviews);
+    return reviews;
+  }
   if (readyForClaude.length === 0) {
+    let pageReviews;
+    try {
+      pageReviews = saveResults([]);
+    } catch (error) {
+      console.error("[research:page-review] save failed", error);
+      return Response.json({ error: "No se pudo guardar la selección de páginas. Inténtalo de nuevo." }, { status: 500 });
+    }
     return Response.json(
       MapResearchResponseSchema.parse({
         competitors: mapped.map((item) => ({
@@ -210,12 +281,14 @@ export async function POST(
           pages: [],
           error: item.error,
         })),
+        pageReviews,
       }),
     );
   }
 
+  let proposals;
   try {
-    const proposals = await proposeResearchPages(
+    proposals = await proposeResearchPages(
       brief,
       readyForClaude.map(({ competitor, canonicalWebsite, pages }) => ({
         competitorId: competitor.id,
@@ -225,29 +298,8 @@ export async function POST(
       })),
       role === "invitado" ? reserveGuestAiCall : undefined,
     );
-    const proposalsByCompetitor = new Map(
-      proposals.map((proposal) => [
-        proposal.competitorId,
-        { pages: proposal.pages, issues: proposal.issues },
-      ]),
-    );
-
-    return Response.json(
-      MapResearchResponseSchema.parse({
-        competitors: mapped.map((item) => ({
-          competitorId: item.competitor.id,
-          canonicalWebsite: item.canonicalWebsite.toString(),
-          mapUrlCount: item.mapUrlCount,
-          acceptedUrlCount: item.acceptedUrlCount,
-          pages: proposalsByCompetitor.get(item.competitor.id)?.pages ?? [],
-          error:
-            item.error ??
-            (proposalsByCompetitor.get(item.competitor.id)?.issues.join(" ") ||
-              null),
-        })),
-      }),
-    );
   } catch (error) {
+    logDiagnostics([], true);
     const usageResponse = guestUsageErrorResponse(error);
     if (usageResponse) return usageResponse;
     if (error instanceof ClaudeConfigurationError) {
@@ -274,4 +326,27 @@ export async function POST(
       { status: 502 },
     );
   }
+  const proposalsByCompetitor = new Map(
+    proposals.map((proposal) => [proposal.competitorId, proposal]),
+  );
+  let pageReviews;
+  try {
+    pageReviews = saveResults(proposals);
+  } catch (error) {
+    console.error("[research:page-review] save failed", error);
+    return Response.json({ error: "No se pudo guardar la selección de páginas. Inténtalo de nuevo." }, { status: 500 });
+  }
+  return Response.json(
+    MapResearchResponseSchema.parse({
+      competitors: mapped.map((item) => ({
+        competitorId: item.competitor.id,
+        canonicalWebsite: item.canonicalWebsite.toString(),
+        mapUrlCount: item.mapUrlCount,
+        acceptedUrlCount: item.acceptedUrlCount,
+        pages: proposalsByCompetitor.get(item.competitor.id)?.pages ?? [],
+        error: item.error ?? (proposalsByCompetitor.get(item.competitor.id)?.issues.join(" ") || null),
+      })),
+      pageReviews,
+    }),
+  );
 }

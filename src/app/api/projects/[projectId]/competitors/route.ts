@@ -9,6 +9,7 @@ import {
   getCachedPages,
   getCompetitors,
   getIntakeSession,
+  getPageReviews,
   getProject,
   hasSavedCompetitorList,
   saveCompetitors,
@@ -48,6 +49,7 @@ export async function GET(
     CompetitorsResponseSchema.parse({
       competitors,
       cachedPages: getCachedPages(projectId),
+      pageReviews: getPageReviews(projectId),
       interviewSuggestions,
       interviewCompetitorCount: interviewCompetitors.length,
       interviewCompetitors,
@@ -134,6 +136,7 @@ export async function PUT(
     CompetitorsResponseSchema.parse({
       competitors: getCompetitors(projectId),
       cachedPages: getCachedPages(projectId),
+      pageReviews: getPageReviews(projectId),
     }),
   );
 }

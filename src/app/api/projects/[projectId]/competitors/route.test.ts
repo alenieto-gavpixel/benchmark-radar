@@ -12,6 +12,7 @@ vi.mock("@/server/db", () => ({
   getProject: vi.fn(() => ({ id: "project" })),
   getCompetitors: vi.fn(() => state.competitors),
   getCachedPages: vi.fn(() => []),
+  getPageReviews: vi.fn(() => []),
   getBrief: vi.fn(() => ({})),
   getIntakeSession: vi.fn(() => ({
     status: state.status,

@@ -247,7 +247,7 @@ export async function proposeResearchPages(
   }>,
   beforeCall?: BeforeClaudeCall,
 ): Promise<
-  Array<{ competitorId: string; pages: ResearchPage[]; issues: string[] }>
+  Array<{ competitorId: string; pages: ResearchPage[]; issues: string[]; receivedCount: number }>
 > {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   const model = process.env.ANTHROPIC_MODEL;
@@ -332,11 +332,11 @@ export async function proposeResearchPages(
 
   const proposalsByCompetitor = new Map<
     string,
-    { pages: ResearchPage[]; issues: string[] }
+    { pages: ResearchPage[]; issues: string[]; receivedCount: number }
   >(
     mappedCompetitors.map((competitor) => [
       competitor.competitorId,
-      { pages: [], issues: [] },
+      { pages: [], issues: [], receivedCount: 0 },
     ]),
   );
   const unassociatedFailures: string[] = [];
@@ -347,6 +347,13 @@ export async function proposeResearchPages(
     }
     const seenCompetitors = new Set<string>();
     for (const rawProposal of rawProposals) {
+      if (rawProposal && typeof rawProposal === "object" &&
+          "competitorId" in rawProposal && typeof rawProposal.competitorId === "string" &&
+          "pages" in rawProposal && Array.isArray(rawProposal.pages)) {
+        const identity = resolveCompetitorIdentity(rawProposal.competitorId, identities.competitors);
+        const proposal = identity && proposalsByCompetitor.get(identity.competitorId);
+        if (proposal) proposal.receivedCount += rawProposal.pages.length;
+      }
       const parsedProposal = ClaudeCompetitorPagesSchema.safeParse(rawProposal);
       if (!parsedProposal.success) {
         unassociatedFailures.push("Claude devolvió un competidor con datos incompletos.");
@@ -476,6 +483,7 @@ export async function proposeResearchPages(
     ...(proposalsByCompetitor.get(competitor.competitorId) ?? {
       pages: [],
       issues: ["No se pudo validar la propuesta."],
+      receivedCount: 0,
     }),
   }));
 }

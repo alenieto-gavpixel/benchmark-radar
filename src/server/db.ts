@@ -11,6 +11,7 @@ import {
   CompetitorSchema,
   InsightsValidationSummarySchema,
   IntakeSessionSchema,
+  PageReviewSchema,
   ProjectListItemSchema,
   ProjectSchema,
   normalizeDimensionKey,
@@ -77,6 +78,14 @@ database.exec(`
     fetchedAt TEXT NOT NULL,
     dimensions TEXT NOT NULL DEFAULT '[]',
     UNIQUE(competitorId, url)
+  );
+
+  CREATE TABLE IF NOT EXISTS PageReview (
+    competitorId TEXT PRIMARY KEY,
+    pages TEXT NOT NULL,
+    mapUrlCount INTEGER,
+    acceptedUrlCount INTEGER,
+    error TEXT
   );
 
   CREATE TABLE IF NOT EXISTS Cell (
@@ -539,6 +548,9 @@ export function deleteProject(projectId: string): boolean {
         )`,
       )
       .run(projectId);
+    database.prepare(
+      "DELETE FROM PageReview WHERE competitorId IN (SELECT id FROM Competitor WHERE projectId = ?)",
+    ).run(projectId);
     database.prepare("DELETE FROM Competitor WHERE projectId = ?").run(projectId);
     database.prepare("DELETE FROM Brief WHERE projectId = ?").run(projectId);
     database.prepare("DELETE FROM IntakeSession WHERE projectId = ?").run(projectId);
@@ -595,6 +607,7 @@ export function saveCompetitors(
     for (const oldCompetitor of existing) {
       if (!submittedIds.has(oldCompetitor.id)) {
         database.prepare("DELETE FROM Page WHERE competitorId = ?").run(oldCompetitor.id);
+        database.prepare("DELETE FROM PageReview WHERE competitorId = ?").run(oldCompetitor.id);
         database.prepare("DELETE FROM Competitor WHERE id = ?").run(oldCompetitor.id);
       }
     }
@@ -607,6 +620,7 @@ export function saveCompetitors(
           new URL(competitor.website).hostname.replace(/^www\./i, "").toLowerCase()
       ) {
         database.prepare("DELETE FROM Page WHERE competitorId = ?").run(competitor.id);
+        database.prepare("DELETE FROM PageReview WHERE competitorId = ?").run(competitor.id);
         database
           .prepare("UPDATE Competitor SET canonicalWebsite = NULL WHERE id = ?")
           .run(competitor.id);
@@ -635,6 +649,39 @@ export function setCompetitorCanonicalWebsite(
   database
     .prepare("UPDATE Competitor SET canonicalWebsite = ? WHERE id = ?")
     .run(canonicalWebsite, competitorId);
+}
+
+export function getPageReviews(projectId: string): Array<z.infer<typeof PageReviewSchema>> {
+  const rows = database.prepare(
+    `SELECT PageReview.competitorId, PageReview.pages, PageReview.mapUrlCount,
+      PageReview.acceptedUrlCount, PageReview.error
+    FROM PageReview INNER JOIN Competitor ON Competitor.id = PageReview.competitorId
+    WHERE Competitor.projectId = ?`,
+  ).all(projectId) as Array<{
+    competitorId: string;
+    pages: string;
+    mapUrlCount: number | null;
+    acceptedUrlCount: number | null;
+    error: string | null;
+  }>;
+  return rows.map((row) => PageReviewSchema.parse({ ...row, pages: JSON.parse(row.pages) }));
+}
+
+export function savePageReviews(reviews: Array<z.infer<typeof PageReviewSchema>>): void {
+  const save = database.transaction(() => {
+    const statement = database.prepare(
+      `INSERT INTO PageReview (competitorId, pages, mapUrlCount, acceptedUrlCount, error)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(competitorId) DO UPDATE SET pages = excluded.pages,
+         mapUrlCount = excluded.mapUrlCount, acceptedUrlCount = excluded.acceptedUrlCount,
+         error = excluded.error`,
+    );
+    for (const review of reviews) {
+      const parsed = PageReviewSchema.parse(review);
+      statement.run(parsed.competitorId, JSON.stringify(parsed.pages), parsed.mapUrlCount, parsed.acceptedUrlCount, parsed.error);
+    }
+  });
+  save();
 }
 
 export function getCachedPages(projectId: string): Array<{

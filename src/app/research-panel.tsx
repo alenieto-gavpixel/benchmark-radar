@@ -23,6 +23,7 @@ import {
   type CachedPageSchema,
   type CompetitorInput,
   type MapCompetitorResultSchema,
+  type PageReviewSchema,
   type ScrapePageResultSchema,
   type SuggestedCompetitorSchema,
 } from "@/lib/schemas";
@@ -42,6 +43,7 @@ type ScrapePageResult = z.infer<typeof ScrapePageResultSchema>;
 type MatrixCell = z.infer<typeof MatrixCellSchema>;
 type ProjectInsightsResponse = z.infer<typeof ProjectInsightsResponseSchema>;
 type SuggestedCompetitor = z.infer<typeof SuggestedCompetitorSchema>;
+type PageReview = z.infer<typeof PageReviewSchema>;
 type DiscardedSuggestion = z.infer<typeof CompetitorSuggestionsResponseSchema>["discardedDetails"][number];
 const discardReasonKeys: Record<DiscardedSuggestion["reason"], import("@/i18n/messages").MessageKey> = {
   invalid_name: "discardInvalidName",
@@ -144,26 +146,62 @@ function seededReview(
   }>,
   cachedPages: CachedPage[],
   brief: Brief,
+  savedReviews: PageReview[] = [],
 ): ReviewCompetitor[] {
-  return competitors.map((competitor) => ({
+  return competitors.map((competitor) => {
+    const saved = savedReviews.find((review) => review.competitorId === competitor.id);
+    return {
     competitorId: competitor.id,
     name: competitor.name,
     website: competitor.website,
     canonicalWebsite: competitor.canonicalWebsite ?? competitor.website,
-    mapUrlCount: null,
-    acceptedUrlCount: null,
-    pages: cachedPages
+    mapUrlCount: saved?.mapUrlCount ?? null,
+    acceptedUrlCount: saved?.acceptedUrlCount ?? null,
+    pages: (saved?.pages ?? cachedPages
       .filter((page) => page.competitorId === competitor.id)
       .map((page) => ({
         url: page.url,
-        dimensions: page.dimensions.filter((dimension) =>
-          brief.dimensions.includes(dimension),
-        ),
+        dimensions: page.dimensions,
         selected: false,
-        source: "Guardada",
-      })),
-    error: null,
-  }));
+        source: "Guardada" as const,
+      }))).map((page) => {
+        const dimensions = page.dimensions.filter((dimension) => brief.dimensions.includes(dimension));
+        return { ...page, dimensions, selected: page.selected && dimensions.length > 0 };
+      }),
+    error: saved?.error ?? null,
+    };
+  });
+}
+
+function isMainPage(page: string, entry: ReviewCompetitor): boolean {
+  const key = (value: string) => {
+    const url = new URL(value);
+    return `${url.hostname.toLowerCase().replace(/^www\./, "")}:${url.port}${url.pathname.replace(/\/+$/, "")}${url.search}`;
+  };
+  try {
+    return key(page) === key(entry.website) || key(page) === key(entry.canonicalWebsite);
+  } catch {
+    return false;
+  }
+}
+
+function pageTitle(url: string, locale: AppLocale): string {
+  const segment = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "";
+  const labels: Record<string, [string, string]> = {
+    pricing: ["Precios", "Pricing"], prices: ["Precios", "Pricing"], precios: ["Precios", "Pricing"],
+    plans: ["Planes", "Plans"], planes: ["Planes", "Plans"],
+    features: ["Funcionalidades", "Features"], funcionalidades: ["Funcionalidades", "Features"],
+    product: ["Producto", "Product"], producto: ["Producto", "Product"],
+  };
+  if (labels[segment.toLowerCase()]) return labels[segment.toLowerCase()][locale === "es" ? 0 : 1];
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    decoded = segment;
+  }
+  const title = decoded.replace(/[-_]+/g, " ").trim();
+  return title ? title[0].toLocaleUpperCase(locale) + title.slice(1) : new URL(url).hostname;
 }
 
 function CandidateCard({
@@ -179,9 +217,9 @@ function CandidateCard({
   brief: Brief;
   cachedPages: CachedPage[];
   disabled: boolean;
-  onToggle: (url: string) => void;
-  onRemove: (url: string) => void;
-  onAddDimension: (url: string, dimension: string) => void;
+  onToggle: (url: string) => Promise<boolean>;
+  onRemove: (url: string) => Promise<boolean>;
+  onAddDimension: (url: string, dimension: string) => Promise<boolean>;
 }) {
   const { locale, t } = useI18n();
   const [dimensionByUrl, setDimensionByUrl] = useState<Record<string, string>>({});
@@ -189,7 +227,7 @@ function CandidateCard({
   const [manualDimension, setManualDimension] = useState(brief.dimensions[0] ?? "");
   const [formError, setFormError] = useState("");
 
-  function addManualPage(event: React.FormEvent<HTMLFormElement>) {
+  async function addManualPage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError("");
 
@@ -224,8 +262,7 @@ function CandidateCard({
       return;
     }
 
-    onAddDimension(url.toString(), manualDimension);
-    setManualUrl("");
+    if (await onAddDimension(url.toString(), manualDimension)) setManualUrl("");
   }
 
   return (
@@ -233,7 +270,7 @@ function CandidateCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h4 className="font-semibold text-zinc-950">{entry.name}</h4>
-          <p className="mt-1 break-all text-xs text-zinc-500">{entry.website}</p>
+          <p className="mt-1 break-all text-xs text-zinc-500">{new URL(entry.website).hostname}</p>
         </div>
       </div>
 
@@ -252,6 +289,9 @@ function CandidateCard({
           })}
         </p>
       )}
+      {entry.mapUrlCount === null && (
+        <p className="mt-3 text-xs text-zinc-600">{t("noSavedPageProposals")}</p>
+      )}
 
       <ul className="mt-4 space-y-3">
         {entry.pages.map((page) => {
@@ -260,6 +300,7 @@ function CandidateCard({
               cached.competitorId === entry.competitorId && cached.url === page.url,
           );
           const missingDimensions = page.dimensions.length === 0;
+          const mainPage = isMainPage(page.url, entry);
           return (
             <li
               key={page.url}
@@ -271,22 +312,22 @@ function CandidateCard({
                   checked={page.selected}
                   disabled={disabled || missingDimensions}
                   aria-label={t("pageSelectionAria", { url: page.url })}
-                  onChange={() => onToggle(page.url)}
+                  onChange={() => void onToggle(page.url)}
                   className="mt-1 size-4 accent-emerald-800"
                 />
                 <div className="min-w-0 flex-1">
-                  <a
-                    href={page.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="break-all text-sm font-medium text-emerald-800 underline"
-                  >
-                    {page.url}
+                  <p className="break-words text-sm font-semibold text-zinc-900">
+                    {mainPage ? t("mainPage") : pageTitle(page.url, locale)}
+                  </p>
+                  <a href={page.url} target="_blank" rel="noreferrer" className="mt-1 block break-all text-xs text-zinc-600 underline">
+                    {mainPage ? t("openPage") : page.url}
                   </a>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs text-zinc-700">
-                      {page.source === "Claude"
-                        ? t("sourceClaude")
+                      {mainPage
+                        ? t("sourceCompetitor")
+                        : page.source === "Claude"
+                        ? t("sourceAiProposal")
                         : page.source === "Manual"
                           ? t("sourceManual")
                           : t("sourceSaved")}
@@ -338,7 +379,7 @@ function CandidateCard({
                           type="button"
                           disabled={disabled}
                           onClick={() =>
-                            onAddDimension(
+                            void onAddDimension(
                               page.url,
                               dimensionByUrl[page.url] ?? brief.dimensions[0],
                             )
@@ -354,7 +395,7 @@ function CandidateCard({
                 <button
                   type="button"
                   disabled={disabled}
-                  onClick={() => onRemove(page.url)}
+                  onClick={() => void onRemove(page.url)}
                   className="shrink-0 text-xs font-semibold text-red-700 underline disabled:opacity-50"
                 >
                   {t("remove")}
@@ -499,6 +540,8 @@ export default function ResearchPanel({
   const [loading, setLoading] = useState(true);
   const [insightsLoading, setInsightsLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [savingReview, setSavingReview] = useState(false);
+  const savingReviewRef = useRef(false);
   const [extracting, setExtracting] = useState(false);
   const [generatingInsights, setGeneratingInsights] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -526,7 +569,7 @@ export default function ResearchPanel({
             setInterviewPrefill(null);
           }
           setCachedPages(response.cachedPages);
-          setReview(seededReview(response.competitors, response.cachedPages, brief));
+          setReview(seededReview(response.competitors, response.cachedPages, brief, response.pageReviews));
         }
       })
       .catch((cause: unknown) => {
@@ -619,7 +662,7 @@ export default function ResearchPanel({
   function applySavedCompetitors(response: z.infer<typeof CompetitorsResponseSchema>) {
     setCompetitors(response.competitors);
     setCachedPages(response.cachedPages);
-    setReview(seededReview(response.competitors, response.cachedPages, brief));
+    setReview(seededReview(response.competitors, response.cachedPages, brief, response.pageReviews));
   }
 
   async function saveCompetitorList(): Promise<z.infer<typeof CompetitorsResponseSchema>> {
@@ -743,6 +786,13 @@ export default function ResearchPanel({
       const mappedById = new Map(
         response.competitors.map((item: MapCompetitorResult) => [item.competitorId, item]),
       );
+      if (response.pageReviews) {
+        setReview(seededReview(saved.competitors, saved.cachedPages, brief, response.pageReviews).map((entry) => ({
+          ...entry,
+          canonicalWebsite: mappedById.get(entry.competitorId)?.canonicalWebsite ?? entry.canonicalWebsite,
+        })));
+        return;
+      }
       setReview(
         saved.competitors.map((competitor) => {
           const mapped = mappedById.get(competitor.id);
@@ -788,66 +838,60 @@ export default function ResearchPanel({
     }
   }
 
-  function togglePage(competitorId: string, url: string) {
-    setReview((current) =>
-      current.map((entry) =>
-        entry.competitorId !== competitorId
-          ? entry
-          : {
-              ...entry,
-              pages: entry.pages.map((page) =>
-                page.url === url ? { ...page, selected: !page.selected } : page,
-              ),
-            },
-      ),
+  async function saveReviewChange(
+    competitorId: string,
+    change: (pages: Candidate[]) => Candidate[],
+  ): Promise<boolean> {
+    if (savingReviewRef.current) return false;
+    const previous = review.find((entry) => entry.competitorId === competitorId);
+    if (!previous) {
+      setError(t("savePageReviewError"));
+      return false;
+    }
+    const pages = change(previous.pages);
+    savingReviewRef.current = true;
+    setSavingReview(true);
+    setError("");
+    setReview((current) => current.map((entry) => entry.competitorId === competitorId ? { ...entry, pages } : entry));
+    try {
+      await apiRequest(
+        `/api/projects/${projectId}/research/page-review`,
+        z.object({ saved: z.literal(true) }),
+        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ competitorId, pages }) },
+        locale,
+      );
+      return true;
+    } catch (cause) {
+      setReview((current) => current.map((entry) => entry.competitorId === competitorId ? previous : entry));
+      setError(errorText(cause, t("savePageReviewError")));
+      return false;
+    } finally {
+      savingReviewRef.current = false;
+      setSavingReview(false);
+    }
+  }
+
+  function togglePage(competitorId: string, url: string): Promise<boolean> {
+    return saveReviewChange(competitorId, (pages) =>
+      pages.map((page) => page.url === url ? { ...page, selected: !page.selected } : page),
     );
   }
 
-  function removePage(competitorId: string, url: string) {
-    setReview((current) =>
-      current.map((entry) =>
-        entry.competitorId !== competitorId
-          ? entry
-          : { ...entry, pages: entry.pages.filter((page) => page.url !== url) },
-      ),
-    );
-    setRetryPages((current) =>
-      current.filter(
-        (page) => page.competitorId !== competitorId || page.url !== url,
-      ),
-    );
+  async function removePage(competitorId: string, url: string): Promise<boolean> {
+    const saved = await saveReviewChange(competitorId, (pages) => pages.filter((page) => page.url !== url));
+    if (saved) setRetryPages((current) => current.filter((page) => page.competitorId !== competitorId || page.url !== url));
+    return saved;
   }
 
-  function addPage(competitorId: string, url: string, dimension: string) {
-    setReview((current) =>
-      current.map((entry) => {
-        if (entry.competitorId !== competitorId) {
-          return entry;
-        }
-        const existing = entry.pages.find((page) => page.url === url);
-        if (existing) {
-          return {
-            ...entry,
-            pages: entry.pages.map((page) =>
-              page.url === url
-                ? {
-                    ...page,
-                    dimensions: [...new Set([...page.dimensions, dimension])],
-                    selected: true,
-                  }
-                : page,
-            ),
-          };
-        }
-        return {
-          ...entry,
-          pages: [
-            ...entry.pages,
-            { url, dimensions: [dimension], selected: true, source: "Manual" },
-          ],
-        };
-      }),
-    );
+  function addPage(competitorId: string, url: string, dimension: string): Promise<boolean> {
+    return saveReviewChange(competitorId, (pages) => {
+      if (pages.some((page) => page.url === url)) {
+        return pages.map((page) => page.url === url
+          ? { ...page, dimensions: [...new Set([...page.dimensions, dimension])], selected: true }
+          : page);
+      }
+      return [...pages, { url, dimensions: [dimension], selected: true, source: "Manual" }];
+    });
   }
 
   const selectedPages = review.flatMap((entry) =>
@@ -896,7 +940,7 @@ export default function ResearchPanel({
       !competitor.id ||
       !cachedPages.some((page) => page.competitorId === competitor.id),
   );
-  const isBusy = busy || extracting;
+  const isBusy = busy || extracting || savingReview;
   const matrixStatusCounts = {
     encontrado: matrixCells.filter((cell) => cell.status === "encontrado").length,
     parcial: matrixCells.filter((cell) => cell.status === "parcial").length,

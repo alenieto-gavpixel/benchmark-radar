@@ -204,9 +204,25 @@ export const CachedPageSchema = z.object({
   characterCount: z.number().int().nonnegative(),
 });
 
+export const PageReviewCandidateSchema = z.object({
+  url: z.string().url().max(2000),
+  dimensions: z.array(z.string().trim().min(1).max(120)).max(20),
+  selected: z.boolean(),
+  source: z.enum(["Claude", "Manual", "Guardada"]),
+});
+
+export const PageReviewSchema = z.object({
+  competitorId: z.string().uuid(),
+  pages: z.array(PageReviewCandidateSchema).max(200),
+  mapUrlCount: z.number().int().nonnegative().nullable(),
+  acceptedUrlCount: z.number().int().nonnegative().nullable(),
+  error: z.string().nullable(),
+});
+
 export const CompetitorsResponseSchema = z.object({
   competitors: z.array(CompetitorSchema).max(4),
   cachedPages: z.array(CachedPageSchema),
+  pageReviews: z.array(PageReviewSchema).max(4).optional(),
   interviewCompetitorCount: z.number().int().nonnegative().optional(),
   interviewCompetitors: z.array(z.object({
     name: z.string(),
@@ -296,6 +312,7 @@ export const MapCompetitorResultSchema = z.object({
 
 export const MapResearchResponseSchema = z.object({
   competitors: z.array(MapCompetitorResultSchema).max(4),
+  pageReviews: z.array(PageReviewSchema).max(4).optional(),
 });
 
 export const ScrapePageRequestSchema = ResearchPageSchema.extend({
