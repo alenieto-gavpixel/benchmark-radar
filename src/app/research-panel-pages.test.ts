@@ -32,7 +32,9 @@ let root: Root | undefined;
 let failSave: boolean;
 
 async function mount() {
-  const component = createElement(ResearchPanel, { projectId: "project", projectName: "Project", brief });
+  const component = createElement(ResearchPanel, {
+    projectId: "project", projectName: "Project", brief, authUsage: { role: "dueña", usage: null },
+  });
   container.innerHTML = renderToString(component);
   await act(async () => { root = hydrateRoot(container, component); });
 }

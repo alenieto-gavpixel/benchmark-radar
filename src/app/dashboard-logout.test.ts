@@ -62,6 +62,28 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("keeps the newest guest balance when an older usage request finishes later", async () => {
+  let finishInitial!: (response: Response) => void;
+  let requests = 0;
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === "/api/projects") return Response.json({ projects: [] });
+    if (url === "/api/auth/usage") {
+      requests += 1;
+      if (requests === 1) return new Promise<Response>((resolve) => { finishInitial = resolve; });
+      return Response.json({
+        role: "invitado",
+        usage: { aiUsed: 7, aiLimit: 7, aiRemaining: 0, pagesUsed: 0, pagesLimit: 12, pagesRemaining: 12 },
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  await hydrateDashboard();
+  await act(async () => { window.dispatchEvent(new Event("guest-usage-changed")); });
+  expect(container.querySelector(".guest-usage")).not.toBeNull();
+  await act(async () => { finishInitial(Response.json({ role: "dueña", usage: null })); });
+  expect(container.querySelector(".guest-usage")).not.toBeNull();
+});
+
 describe("logout button", () => {
   it.each([
     { locale: "es" as const, idle: "Cerrar sesión", pending: "Cerrando sesión...", error: "No se pudo cerrar la sesión. Inténtalo de nuevo.", newProject: "Nuevo proyecto" },

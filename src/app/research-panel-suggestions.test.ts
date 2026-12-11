@@ -33,7 +33,9 @@ function button(text: string): HTMLButtonElement {
 }
 
 async function start() {
-  const component = createElement(ResearchPanel, { projectId: "project", projectName: "Project", brief });
+  const component = createElement(ResearchPanel, {
+    projectId: "project", projectName: "Project", brief, authUsage: { role: "dueña", usage: null },
+  });
   container.innerHTML = renderToString(component);
   await act(async () => { root = hydrateRoot(container, component); });
 }
@@ -118,7 +120,7 @@ describe("competitor suggestions UI", () => {
     await start();
     expect(container.textContent).toContain(hasInterview ? "yourCompetitor" : "noInterviewCompetitors");
     await act(async () => { button("suggestCompetitors").click(); });
-    expect(container.textContent).toContain("suggestCompetitorsCost");
+    expect(container.textContent).toContain("ownerSuggestCost");
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/competitors/suggest"))).toBe(false);
     await act(async () => { button("confirmSuggestCompetitors").click(); });
     expect(container.textContent).toContain("Rejected one: discardSourceNotFound");

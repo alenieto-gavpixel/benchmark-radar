@@ -38,9 +38,13 @@ async function apiRequest<TSchema extends z.ZodType>(
   init?: RequestInit,
   locale: AppLocale = "es",
 ): Promise<z.infer<TSchema>> {
-  const response = await fetch(url, init);
-  if (init?.method === "POST" && url.endsWith("/intake")) {
-    window.dispatchEvent(new Event("guest-usage-changed"));
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } finally {
+    if (init?.method === "POST" && url.endsWith("/intake")) {
+      window.dispatchEvent(new Event("guest-usage-changed"));
+    }
   }
   let payload: unknown;
 
@@ -737,20 +741,29 @@ export default function Dashboard() {
 
   useEffect(() => {
     let active = true;
+    let requestId = 0;
     const refresh = () => {
+      const currentRequest = ++requestId;
       void apiRequest("/api/auth/usage", AuthUsageResponseSchema, undefined, locale)
-        .then((result) => { if (active) setAuthUsage(result); })
+        .then((result) => { if (active && currentRequest === requestId) setAuthUsage(result); })
         .catch((cause: unknown) => {
-          if (active) setError(cause instanceof Error ? cause.message : t("requestError"));
+          if (active && currentRequest === requestId) {
+            setAuthUsage(null);
+            setError(cause instanceof Error ? cause.message : t("requestError"));
+          }
         });
     };
+    const refreshAfterUsage = () => {
+      setAuthUsage(null);
+      refresh();
+    };
     refresh();
-    window.addEventListener("guest-usage-changed", refresh);
+    window.addEventListener("guest-usage-changed", refreshAfterUsage);
     window.addEventListener("focus", refresh);
     const timer = window.setInterval(refresh, 60_000);
     return () => {
       active = false;
-      window.removeEventListener("guest-usage-changed", refresh);
+      window.removeEventListener("guest-usage-changed", refreshAfterUsage);
       window.removeEventListener("focus", refresh);
       window.clearInterval(timer);
     };
@@ -1178,6 +1191,7 @@ export default function Dashboard() {
                     projectId={detail.project.id}
                     projectName={detail.project.name}
                     brief={detail.brief}
+                    authUsage={authUsage}
                   />
                 </>
               )}

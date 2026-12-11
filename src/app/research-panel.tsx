@@ -12,6 +12,7 @@ import {
 } from "@/lib/language";
 import {
   ApiErrorSchema,
+  AuthUsageResponseSchema,
   CompetitorSuggestionsResponseSchema,
   CompetitorsResponseSchema,
   MapResearchResponseSchema,
@@ -88,9 +89,13 @@ async function apiRequest<TSchema extends z.ZodType>(
   init?: RequestInit,
   locale: AppLocale = "es",
 ): Promise<z.infer<TSchema>> {
-  const response = await fetch(url, init);
-  if (init?.method === "POST" && (/\/research\/(map|scrape|extract|insights)$/.test(url) || /\/competitors\/suggest$/.test(url))) {
-    window.dispatchEvent(new Event("guest-usage-changed"));
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } finally {
+    if (init?.method === "POST" && (/\/research\/(map|scrape|extract|insights)$/.test(url) || /\/competitors\/suggest$/.test(url))) {
+      window.dispatchEvent(new Event("guest-usage-changed"));
+    }
   }
   let payload: unknown;
 
@@ -512,10 +517,12 @@ export default function ResearchPanel({
   projectId,
   projectName,
   brief,
+  authUsage,
 }: {
   projectId: string;
   projectName: string;
   brief: Brief;
+  authUsage: z.infer<typeof AuthUsageResponseSchema> | null;
 }) {
   const { locale, t } = useI18n();
   const localeRef = useRef(locale);
@@ -725,6 +732,7 @@ export default function ResearchPanel({
   }
 
   async function requestCompetitorSuggestions() {
+    if (suggestionsUnavailable) return;
     setShowSuggestConfirmation(false);
     setBusy(true);
     setSuggestingCompetitors(true);
@@ -941,6 +949,9 @@ export default function ResearchPanel({
       !cachedPages.some((page) => page.competitorId === competitor.id),
   );
   const isBusy = busy || extracting || savingReview;
+  const guestUsage = authUsage?.role === "invitado" ? authUsage.usage : null;
+  const usageUnavailable = !authUsage || (authUsage.role === "invitado" && !guestUsage);
+  const suggestionsUnavailable = usageUnavailable || (guestUsage !== null && guestUsage.aiRemaining === 0);
   const matrixStatusCounts = {
     encontrado: matrixCells.filter((cell) => cell.status === "encontrado").length,
     parcial: matrixCells.filter((cell) => cell.status === "parcial").length,
@@ -1335,16 +1346,22 @@ export default function ResearchPanel({
             </div>
           )}
           <div className="mt-5">
-            <button type="button" disabled={isBusy} onClick={() => setShowSuggestConfirmation(true)}
+            <button type="button" disabled={isBusy || suggestionsUnavailable} onClick={() => setShowSuggestConfirmation(true)}
               className="rounded-xl border border-emerald-800 px-4 py-2.5 text-sm font-semibold text-emerald-900 disabled:opacity-50">
               {t("suggestCompetitors")}
             </button>
+            {usageUnavailable && <p role="status" className="mt-2 text-sm text-zinc-600">{t("usageUnavailable")}</p>}
+            {guestUsage?.aiRemaining === 0 && <p role="status" className="mt-2 text-sm text-amber-900">{t("guestAiRenewsTomorrow")}</p>}
             {suggestingCompetitors && <p role="status" className="mt-2 text-sm">{t("suggestingCompetitors")}</p>}
             {showSuggestConfirmation && (
               <div role="group" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
-                <p>{t("suggestCompetitorsCost")}</p>
+                <p>{guestUsage
+                  ? guestUsage.aiRemaining === 0
+                    ? t("guestAiRenewsTomorrow")
+                    : t("guestSuggestCost", { remaining: guestUsage.aiRemaining })
+                  : authUsage?.role === "dueña" ? t("ownerSuggestCost") : t("usageUnavailable")}</p>
                 <div className="mt-3 flex gap-3">
-                  <button type="button" disabled={isBusy} onClick={() => void requestCompetitorSuggestions()}
+                  <button type="button" disabled={isBusy || suggestionsUnavailable} onClick={() => void requestCompetitorSuggestions()}
                     className="rounded-lg bg-emerald-800 px-3 py-2 font-semibold text-white disabled:opacity-50">
                     {t("confirmSuggestCompetitors")}
                   </button>
@@ -1420,6 +1437,11 @@ export default function ResearchPanel({
             </button>
           </div>
 
+          <p className="mt-3 text-sm text-zinc-600">
+            {guestUsage
+              ? t("guestMapCost", { remaining: guestUsage.aiRemaining })
+              : authUsage?.role === "dueña" ? t("ownerMapCost") : t("externalCostNotice")}
+          </p>
           {competitors.length < 3 && (
             <p className="mt-3 text-xs text-zinc-500">
               {t("minimumCompetitors")}
@@ -1449,8 +1471,21 @@ export default function ResearchPanel({
                     ` ${t("cachedCount", { count: selectedCachedPages })}`}
                 </p>
                 <p className="mt-1 text-sm text-emerald-900">
-                  {t("pagesToReadBeforeConfirm", { count: selectedPages.length })}
+                  {t("pagesToReadBeforeConfirm", { count: selectedPages.length - selectedCachedPages })}
                 </p>
+                <p className="mt-1 text-sm text-emerald-900">
+                  {guestUsage
+                    ? t("guestReadCost", {
+                      count: selectedPages.length - selectedCachedPages,
+                      remaining: guestUsage.pagesRemaining,
+                    })
+                    : authUsage?.role === "dueña" ? t("ownerReadCost") : t("externalCostNotice")}
+                </p>
+                {guestUsage && selectedCachedPages > 0 && (
+                  <p className="mt-1 text-sm text-emerald-900">
+                    {t("guestRefreshCost", { count: selectedPages.length })}
+                  </p>
+                )}
               </div>
 
               {review.map((entry) => (
@@ -1512,6 +1547,11 @@ export default function ResearchPanel({
                   </button>
                 )}
               </div>
+              {guestUsage && retryPages.length > 0 && (
+                <p className="text-sm text-zinc-600">
+                  {t("guestRetryCost", { count: retryPages.length, remaining: guestUsage.pagesRemaining })}
+                </p>
+              )}
             </div>
           )}
 
@@ -1582,7 +1622,9 @@ export default function ResearchPanel({
             </p>
             <p className="mt-3 text-sm font-medium text-zinc-800">
               {expectedCallCount > 0 &&
-                t("initialCalls", { count: expectedCallCount })}
+                (guestUsage
+                  ? t("guestExtractionCost", { count: expectedCallCount, remaining: guestUsage.aiRemaining })
+                  : authUsage?.role === "dueña" ? t("ownerExtractionCost") : t("externalCostNotice"))}
             </p>
             {!extractionReady && competitorsMissingPages.length > 0 && (
               <p className="mt-2 text-sm text-amber-800">
@@ -1619,7 +1661,9 @@ export default function ResearchPanel({
                   {t("extractCompetitorTitle")}
                 </h5>
                 <p className="mt-1 text-sm text-zinc-600">
-                  {t("extractionCompetitorDescription")}
+                  {guestUsage
+                    ? t("guestSingleExtractionCost", { remaining: guestUsage.aiRemaining })
+                    : authUsage?.role === "dueña" ? t("ownerSingleExtractionCost") : t("externalCostNotice")}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {competitors.map((competitor) => {
@@ -1835,6 +1879,11 @@ export default function ResearchPanel({
             </h4>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-600">
               {t("insightsDescription")}
+            </p>
+            <p className="mt-2 text-sm text-zinc-600">
+              {guestUsage
+                ? t("guestInsightsCost", { remaining: guestUsage.aiRemaining })
+                : authUsage?.role === "dueña" ? t("ownerInsightsCost") : t("externalCostNotice")}
             </p>
             {insightsError && (
               <p
